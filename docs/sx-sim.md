@@ -61,10 +61,40 @@ Run the headless suite locally in another terminal.
   --suite ora/playground/suites/sx_reach.json --stations 8790 --model 18379
 ```
 
-Use a new output directory per robot and run. The suite skips existing task and seed
+For five matched trials on the B601-DM, keep the same station and server running.
+The suite uses policy seed 10000 plus the scene seed. A seed determines the disk offset.
+Each episode resets the model session and simulator.
+
+```bash
+.venv-sx/bin/python -m ora.playground.suite .cache/b601-five \
+  --suite ora/playground/suites/sx_reach.json --stations 8790 --model 18379 --seeds 0,1,2,3,4
+```
+
+Use a new output directory per robot, camera setup and run. The suite skips existing task and seed
 files. Read `sx_reach/seed-000.json` for the registry ID, final distance in meters,
 peak per-tick tracking errors in meters and radians, simulated time, and task verdict.
 The default budget is 30 chunks, or five simulated seconds. Stop each server with Ctrl-C.
+
+## Camera and grasp alignment
+
+The simulator reads the [YAM station](../serving/sglang/omni_yam/data/mujoco/yam/yam_station_visual.xml)
+used by Ora’s [end-effector encoder](../serving/sglang/omni_yam/kinematics.py).
+It takes the top camera pose in world coordinates and expresses each wrist camera relative
+to its own YAM grasp site. The SX registry supplies each tool’s grasp point, jaw line and
+approach direction. The same grasp frame drives the state, IK, camera mount and reach score.
+
+* The three RGB images are 600 × 450 pixels with 58° vertical field of view in the
+  `abc-sim` preset. The top camera sits at (0.0860, 0, 1.7043) m.
+* The grasp +X axis spans the jaws and +Z points along the approach. Each wrist optical
+  center is (1.7, −95, −72.7) mm in its grasp frame. The grasp point projects to pixel
+  (294.23, 242.86) before and after arm motion.
+* The B601-DM retains its 1 m base spacing and 159.71 mm flange-to-grasp offset. YAM’s
+  corresponding measurements are 620 mm and 134.7 mm. At matching pan and pitch,
+  the B601-DM and YAM grasp axes already agree. The camera change leaves the starting
+  joint positions, target locations and grasp centers intact.
+
+This is an alignment to Ora’s released simulation reference. Actual camera mounts,
+lenses and calibration would need separate measurements.
 
 ## What the simulation measures
 
@@ -81,3 +111,24 @@ The default budget is 30 chunks, or five simulated seconds. Stop each server wit
   display pads the missing joint. The solver and simulator use the native coordinates.
 * This reach task measures position. It does not establish grasping, collision safety,
   real-time operation, transfer to hardware, or performance on the ABC benchmark.
+
+## B601-DM results on the DGX Spark
+
+The paired comparison used the released BF16 checkpoint with the standard repeat guard,
+five seconds per simulation and the same goals under both camera setups.
+All ten runs completed. Neither configuration met the hold requirement on any seed.
+
+| Scene seed | Original final error (mm) | Aligned final error (mm) | Aligned ticks with left gripper on table |
+| --- | ---: | ---: | ---: |
+| 0 | 54.3 | 67.8 | 55 |
+| 1 | 208.0 | 108.3 | 35 |
+| 2 | 247.1 | 76.5 | 42 |
+| 3 | 233.6 | 86.6 | 34 |
+| 4 | 227.4 | 49.8 | 48 |
+
+Mean final distance fell from 194.1 to 77.8 mm. Mean absolute height error fell from
+189.9 to 39.7 mm while mean horizontal error increased from 31.4 to 61.0 mm.
+MuJoCo replay showed left gripper contact with the table on every aligned seed
+and none of the original seeds at the 30 Hz samples. Scripted reaches ended within
+1.3 mm on all five targets under both setups. The task scores final position only.
+A physical deployment would require separate contact and safety qualification.

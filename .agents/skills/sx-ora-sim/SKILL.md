@@ -42,3 +42,36 @@ away in 69.5 seconds. Each advanced five simulated seconds. Neither repeated con
 action token sequences. The earlier experimental session without the guard scored 12.7 mm
 and 180.0 mm respectively. These single trials establish that the adapter runs the model.
 They do not establish reliable reach performance or isolate the effect of the guard.
+
+## Compare camera and grasp conventions
+
+Use the [five-seed command](../../../docs/sx-sim.md#run-the-policy) on the B601-DM.
+Keep the BF16 policy, seed offset, 30-chunk budget and 35 mm threshold fixed. Start
+each station from its own revision and use separate output directories. Serve one trial
+at a time on the Spark. Confirm the five results have the same body ID and five distinct
+scene seeds, with policy seeds 10000 through 10004. Stop on a model error or missing
+trial and inspect the station log before continuing. Keep every complete failure.
+
+The camera and grasp checks run with `.venv-sx/bin/python -m pytest -q ora/tests/playground`
+(19 passed). At the B601-DM start pose, YAM keyframe 0 with joint 1 set to −0.5 and
++0.5 rad on the left and right respectively, and both joint 4 values set to −1.1 rad,
+matches the grasp axes to within 0.00001 per matrix entry. Keep the native registry
+grasp point. Check the projection of each moving wrist’s own grasp at (294.23, 242.86)
+pixels. Stop on a mismatch before running the model.
+
+| Symptom | Cause | Correction |
+| --- | --- | --- |
+| The reference grasp appears rolled by 90° | A task scene declares different grasp axes from the state encoder | Load `STATION_MJCF` from `serving.sglang.omni_yam.kinematics` and compare at matched pan and pitch. |
+| A wrist camera looks toward the hand but the finger scale is off | The provisional mounts used a 75° field of view and an estimated offset | Compose the encoder’s grasp-to-camera mount with the native tool-to-grasp transform. Check the 58° field of view. |
+| A trial enters tolerance but scores a miss | The score counts the final three ticks | Check the final pose and consecutive hold count. A minimum distance alone cannot establish a pass. |
+
+### Matched B601-DM run on GB10
+
+On scene seeds 0–4, the original station at `1abd721` scored 0/5 with 194.1 mm mean
+final error. The aligned station at `18ff30d` scored 0/5 with 77.8 mm mean final error.
+All ten trials completed 30 chunks. Scripted controls on all five targets finished within
+1.3 mm under each setup. Replaying the executed actions reproduced each final distance
+and verdict. Count contacts on each 30 Hz tick by checking active MuJoCo contacts
+(`efc_address >= 0`) between the table and left gripper bodies. All five aligned
+replays registered contact, versus zero of the original five at this sampling rate.
+This comparison is specific to the synthetic scene and five seeds.
