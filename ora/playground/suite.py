@@ -164,8 +164,11 @@ class Suite:
             live, updates = cap.get("prompt") or info.get("prompt"), []  # the task's own prompt, as the station has it
             mpk = lambda kind, **p: md.send(msgpack.packb({"protocol_version": 6, "type": kind, "session_id": sid, **p}, use_bin_type=True))  # noqa: E731
             policy_seed = {"seed": self.cfg["policy_seed_base"] + seed} if "policy_seed_base" in self.cfg else {}
+            if hello.get("max_image_tokens") is None and cap["shapes"] != hello["camera_shapes"]:
+                raise ValueError("station camera shapes differ from the fixed model contract")
+            camera_options = {"camera_shapes": cap["shapes"]} if hello.get("max_image_tokens") is not None else {}
             await mpk("start_episode", prompt=prompt, robot_id=f"pg{sport}", action_space_id=hello["action_space_id"],
-                      camera_shapes=cap["shapes"], debug_fields=True, **policy_seed)
+                      debug_fields=True, **camera_options, **policy_seed)
             seq, lat, reasoning, tim, t_start, samp, limit, peak = 0, [], 0, [], time.time(), {}, [], 0
             # live per-step token log (tail -f): one row per model debug event, i.e. per action turn
             steps = open(Path(self.a.out) / task / f"seed-{seed:03d}.steps.jsonl", "w", buffering=1)

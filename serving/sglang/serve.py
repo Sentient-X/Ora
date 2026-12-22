@@ -594,11 +594,13 @@ class SglangSession:
     the reasoning route; the repeat guard and adaptive action temperature (TRT server defaults) run per session.
     """
 
+    engine_session_cls = EngineSession
+
     def __init__(self, backend: "SglangBackend", context) -> None:
         p = backend.policy
         self.backend, self.context = backend, context
         self.prompt = canonical_groundings(context.prompt) if context.prompt else context.prompt
-        self.session = EngineSession(backend.engine, backend.session_cfg, p.protocol, backend.processor,
+        self.session = self.engine_session_cls(backend.engine, backend.session_cfg, p.protocol, backend.processor,
                                      (p.terminal_id, p.terminal_b_id), f"{context.session_id}:{uuid.uuid4().hex[:8]}",
                                      context.seed or 0)  # fmt: skip
         self.turns = 0

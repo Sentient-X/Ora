@@ -1,0 +1,7 @@
+{
+  "tasks": ["sx_reach"],
+  "seeds": [0],
+  "policy_seed_base": 10000,
+  "num_chunks": 30,
+  "trial_timeout_seconds": 720
+}

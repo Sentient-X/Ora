@@ -53,6 +53,12 @@ You’ll find the score in `result.json` in the directory the launcher prints. T
 
 You can test Ora in simulation from the terminal. Start with one trial where the robot puts plastic bottles in a bin, then run all 29 ABC tasks across 20 seeds each. The runner writes the trial outcomes and summarizes successes and errors in `report.json`. [Run a headless ABC evaluation](docs/workflows/evaluations.md#headless-abc-simulation)
 
+### Run Sentient-X robots in MuJoCo
+
+The [Sentient-X simulation guide](docs/sx-sim.md) runs the bimanual B601-DM and SO-101 with
+Ora's headless suite. The optional station reads a local SX registry and never opens hardware.
+It includes a scripted reach check and a BF16 policy path for a DGX Spark.
+
 ### Use the simulation playground
 
 You can also drive the simulated robot from your browser. On a Linux GPU host, this command installs the simulator, its assets and the model on first use, then starts one model server, one simulated YAM station and the web UI.
