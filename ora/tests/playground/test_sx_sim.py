@@ -121,3 +121,68 @@ def test_world_rotation_left_multiplies_measured_pose(station, capture):
     actual = station.data.site("left").xmat.reshape(3, 3)
     np.testing.assert_allclose(actual, delta @ before, atol=0.012)
     np.testing.assert_allclose(station.data.site("left").xpos, state[:3], atol=0.002)
+
+
+@pytest.fixture(scope="module")
+def yam():
+    """Match B601 reset pan and net pitch, independently of the adapter."""
+    import mujoco as mj
+
+    from serving.sglang.omni_yam.kinematics import STATION_MJCF, package_root
+
+    model = mj.MjModel.from_xml_path(str(package_root() / STATION_MJCF))
+    data = mj.MjData(model)
+    mj.mj_resetDataKeyframe(model, data, 0)
+    for side, pan in (("left", -0.5), ("right", 0.5)):
+        data.joint(f"{side}_joint1").qpos[0] = pan
+        data.joint(f"{side}_joint4").qpos[0] = -1.1
+    mj.mj_forward(model, data)
+    return data
+
+
+def test_yam_camera_mounts(station, capture, yam):
+    # Compare actual MuJoCo poses, including after an asymmetric movement.
+    def check():
+        top = station.data.cam("top")
+        np.testing.assert_allclose(top.xpos, yam.cam("top").xpos, atol=1e-9)
+        np.testing.assert_allclose(top.xmat, yam.cam("top").xmat, atol=1e-9)
+        for side in ("left", "right"):
+            wrist = station.data.cam(side)
+            site = station.data.site(side)
+            ref = yam.site(f"{side}_grasp_site")
+            local = site.xmat.reshape(3, 3).T
+            expected = ref.xmat.reshape(3, 3).T
+            np.testing.assert_allclose(
+                local @ (wrist.xpos - site.xpos), expected @ (yam.cam(side).xpos - ref.xpos), atol=1e-9
+            )
+            np.testing.assert_allclose(
+                local @ wrist.xmat.reshape(3, 3), expected @ yam.cam(side).xmat.reshape(3, 3), atol=1e-9
+            )
+            # The own grasp centre projects to a fixed pixel in both wrist images.
+            x, y, z = wrist.xmat.reshape(3, 3).T @ (site.xpos - wrist.xpos)
+            f = 225 / np.tan(np.deg2rad(station.model.cam_fovy[wrist.id] / 2))
+            assert z < 0
+            np.testing.assert_allclose([300 - f * x / z, 225 + f * y / z], [294.226, 242.864], atol=0.001)
+
+    np.testing.assert_allclose(station.model.cam_fovy, 58)
+    check()
+    actions = hold()
+    actions[:, 2] = -0.02
+    actions[:, 10] = 0.015
+    station.execute(actions, capture["state"], lambda: None)
+    check()
+
+
+def test_b601_grasp_convention(yam):
+    # Compare at equivalent tool angles so a half turn of the jaw axis
+    # cannot pass just by rotating the camera and the site together.
+    s = Station("bimanual-b601-dm", seed=0)
+    try:
+        for side in ("left", "right"):
+            grasp = s.data.site(side)
+            np.testing.assert_allclose(grasp.xmat, yam.site(f"{side}_grasp_site").xmat, atol=1e-5)
+            # Preserve the B601 tool's own TCP and base spacing.
+            np.testing.assert_allclose(grasp.xpos, s.data.body(f"{side}_gripper_link").xpos, atol=1e-6)
+            assert abs(s.data.body(f"{side}_base_link").xpos[1]) == pytest.approx(0.5)
+    finally:
+        s.close()

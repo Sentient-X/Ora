@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import xml.etree.ElementTree as ET
 from collections.abc import Callable
+from functools import cache
 
 import mujoco as mj
 import numpy as np
@@ -13,9 +14,11 @@ from sx_embodiments.layout import ChannelKind
 from sx_embodiments.materialize import materialized
 from sx_embodiments.tool_frames import Jaws, tool_frames
 from sx_geometry import Pose6D, mat_to_quat, quat_angle, solve_ik
+from sx_geometry.frames import FLU, RDF, RUB, Frame, Transform, recorded
 
 from ora.robot.controllers import EefPoseController
 from ora.utils.math_utils import rotmat_to_rot6d
+from serving.sglang.omni_yam.kinematics import STATION_MJCF, package_root
 
 # Simulator starting configurations, radians. Mirror the pan for the right arm.
 START = {
@@ -28,6 +31,41 @@ PROMPT = "Hold the center of the left gripper 10 cm above the red disk."
 TABLE_Z = 0.75
 SUBSTEPS = 20
 SHAPE = (450, 600, 3)
+WORLD = Frame("world", FLU)
+
+
+@cache
+def _yam_cameras() -> dict[str, tuple[Transform, float]]:
+    """Read the ABC encoder's MJCF. Retain only the fixed mounts and vertical FOVs."""
+    model = mj.MjModel.from_xml_path(str(package_root() / STATION_MJCF))
+    data = mj.MjData(model)
+    mj.mj_forward(model, data)
+    mounts = {}
+    for name in ("top", *SIDES):
+        camera = data.cam(name)
+        # MuJoCo uses right/up/back for cameras. YAM grasp sites are
+        # right/down/forward, with +Z approaching and X across the jaws.
+        mount = recorded(
+            WORLD,
+            Frame(f"{name}_camera", RUB),
+            space=FLU,
+            local=RUB,
+            translation=camera.xpos,
+            rotation=camera.xmat.reshape(3, 3),
+        )
+        if name in SIDES:
+            site = data.site(f"{name}_grasp_site")
+            world_from_grasp = recorded(
+                WORLD,
+                Frame(f"{name}_grasp", RDF),
+                space=FLU,
+                local=RDF,
+                translation=site.xpos,
+                rotation=site.xmat.reshape(3, 3),
+            )
+            mount = world_from_grasp.inverse().compose(mount)
+        mounts[name] = mount, float(model.cam_fovy[camera.id])
+    return mounts
 
 
 def _scene(robot, tree: Kinematics) -> mj.MjModel:
@@ -67,18 +105,23 @@ def _scene(robot, tree: Kinematics) -> mj.MjModel:
         grip = tool.grip
         if not isinstance(grip, Jaws) or not tool.component.startswith(side + "_"):
             raise ValueError(f"expected a {side} jaw tool")
-        # Ora's grasp site approaches along +Z and closes across X.
-        # Choose the jaw-axis sign that puts the synthetic camera above
-        # the hand at the starting pose.
+        # The registry signs parallel jaws by their largest component. Resolve
+        # the sign once at assembly so +X is image-right in the YAM wrist view.
         x = np.array(grip.closing_axis) * (-1 if robot.name == "bimanual-so101" else 1)
         z = np.array(grip.approach_axis)
-        y = np.cross(z, x)
-        body = spec.body(tool.frame)
-        body.add_site(name=side, pos=grip.grasp_point_m, xyaxes=[*x, *y], rgba=[0] * 4)
-        # Synthetic wrist mounts, aimed at the grasp point.
-        body.add_camera(
-            name=side, pos=grip.grasp_point_m - 0.12 * z - 0.09 * y, xyaxes=[*x, *(0.6 * z - 0.8 * y)], fovy=75
+        grasp_from_camera, fovy = _yam_cameras()[side]
+        tool_from_grasp = recorded(
+            Frame(tool.frame, FLU),
+            Frame(f"{side}_grasp", RDF),
+            space=FLU,
+            local=RDF,
+            translation=grip.grasp_point_m,
+            rotation=np.column_stack((x, np.cross(z, x), z)),
         )
+        body = spec.body(tool.frame)
+        body.add_site(name=side, pos=tool_from_grasp.translation, quat=tool_from_grasp.pose.quaternion, rgba=[0] * 4)
+        tool_from_camera = tool_from_grasp.compose(grasp_from_camera)
+        body.add_camera(name=side, pos=tool_from_camera.translation, quat=tool_from_camera.pose.quaternion, fovy=fovy)
 
     world = spec.worldbody
     world.add_geom(
@@ -96,7 +139,8 @@ def _scene(robot, tree: Kinematics) -> mj.MjModel:
         size=[0.035, 0.001, 0],
         rgba=[0.95, 0.04, 0.02, 1],
     )
-    world.add_camera(name="top", pos=[0.18, 0, 1.78], xyaxes=[0, -1, 0, 1, 0, 0.32], fovy=62)
+    top, fovy = _yam_cameras()["top"]
+    world.add_camera(name="top", pos=top.translation, quat=top.pose.quaternion, fovy=fovy)
     world.add_light(pos=[0.6, 0, 2], dir=[0, 0, -1])
     return spec.compile()
 
