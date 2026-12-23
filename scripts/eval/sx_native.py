@@ -12,9 +12,23 @@ from ora.playground.stations.sx_sim import MOUNTS, WORKSPACE, Station
 from ora.robot.client import Observation, StreamingPolicyClient
 
 
+def check_steering(server, weights):
+    """Require explicit agreement before switching from YAM renders to native cameras."""
+    if weights is None:
+        if server.startswith("sx-steer-"):
+            raise ValueError("steering server needs matching --steering weights")
+        return None
+    digest = hashlib.sha256(weights.read_bytes()).hexdigest()
+    if server != "sx-steer-" + digest:
+        raise ValueError("wrong steering server or weights")
+    return digest
+
+
 async def run(args, station, log):
     async with StreamingPolicyClient(args.model, robot_id=str(station.robot.id)) as policy:
         hello = policy.hello
+        steering = check_steering(hello["session_id"], args.steering)
+        native = steering is not None or args.native_views
         if hello["session_id"].startswith("sx-reach-") or not hello.get("decode_options_override"):
             raise ValueError("native evaluation requires the full policy server")
         if (
@@ -27,10 +41,11 @@ async def run(args, station, log):
             json.dumps(
                 dict(
                     variant=station.variant,
-                    wrists="yam",
+                    wrists="native" if native else "yam",
+                    steering_sha256=steering,
                     depth_alignment=station.depth_alignment,
                     adapter_sha256=station.response.digest if station.response is not None else None,
-                    overhead="yam_with_native_fallback",
+                    overhead="native" if native else "yam_with_native_fallback",
                     embodiment_id=str(station.robot.id),
                     seed=args.seed,
                     scene_xml_sha256=hashlib.sha256(args.scene.read_bytes()).hexdigest() if args.scene else None,
@@ -46,9 +61,9 @@ async def run(args, station, log):
 
         def capture():
             nonlocal images, anchor
-            images, anchor = station.views(canonical=True), station.capture_state()
+            images, anchor = station.views(canonical=not native), station.capture_state()
 
-        images, anchor = station.views(canonical=True), station.capture_state()
+        images, anchor = station.views(canonical=not native), station.capture_state()
         for index in range(args.chunks):
             # The only model inputs are the user instruction, RGB and measured grasp state.
             if index == 1 and args.chat:
@@ -71,7 +86,7 @@ async def run(args, station, log):
                         actions=turn.actions.tolist(),
                         state=station.state().tolist(),
                         text_turns=len(turn.reasoning),
-                        overhead_fallbacks=station.reference.top_fallbacks,
+                        overhead_fallbacks=None if native else station.reference.top_fallbacks,
                         metrics=metrics,
                     )
                 ),
@@ -82,10 +97,17 @@ async def run(args, station, log):
         print(json.dumps(dict(termination="chunk_budget", chunks=args.chunks)), file=log)
 
 
+def add_view_options(parser):
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--native-views", action="store_true", help="Control with native RGB and no steering")
+    group.add_argument("--steering", type=Path, help="Match server weights and transmit native RGB")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--variant", required=True, choices=MOUNTS)
     parser.add_argument("--prompt", required=True)
+    add_view_options(parser)
     parser.add_argument("--model", default="ws://127.0.0.1:18379")
     parser.add_argument("--scene", type=Path, help="Passive object MJCF in world metres, table at z=0.75")
     parser.add_argument(

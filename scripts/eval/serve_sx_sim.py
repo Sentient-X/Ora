@@ -9,6 +9,7 @@ import argparse
 import asyncio
 import hashlib
 import random
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -36,6 +37,8 @@ CONTEXT = 8192
 class TransformersEngine(EngineSession):
     """Use the same per-episode scheduler and masks as SGLang with a local HF cache."""
 
+    steering = None
+
     async def open(self):
         self.cache = None
         self.rng = torch.Generator(device="cuda").manual_seed(self.seed)
@@ -48,9 +51,15 @@ class TransformersEngine(EngineSession):
     async def generate(
         self, prepared, sampling_rule, *, force=None, chat=False, guard=None, prefill=False, base=None, evict=False
     ):
-        return await asyncio.to_thread(
-            self._generate, prepared, sampling_rule, force, chat, guard, prefill, base, evict
-        )
+        # asyncio.to_thread propagates this episode's ContextVar. Leave user
+        # attachments, language-only turns and arbitrary videos alone.
+        ctx = nullcontext()
+        if self.steering is not None and prepared.pixel_values is not None and not (chat or prepared.video):
+            ctx = self.steering.activate(self.robot_id, prepared.image_grid_thw)
+        with ctx:
+            return await asyncio.to_thread(
+                self._generate, prepared, sampling_rule, force, chat, guard, prefill, base, evict
+            )
 
     @torch.inference_mode()
     def _generate(self, turn, rule, force, chat, guard, prefill, base, evict):
@@ -140,6 +149,7 @@ class Backend(SglangBackend):
 
         self.action_temperature_max = 1.0
         self.head = None
+        self.steering = None
         if head_path is not None:
             import numpy as np
 
@@ -180,7 +190,13 @@ class Backend(SglangBackend):
             from scripts.eval.sx_reach import ReachSession
 
             return ReachSession(self, context)
-        return Episode(self, context)
+        episode = Episode(self, context)
+        if self.steering is not None:
+            if context.robot_id not in self.steering.identities:
+                raise ValueError("unknown steering embodiment")
+            episode.session.steering = self.steering
+            episode.session.robot_id = context.robot_id
+        return episode
 
 
 def digest(path):
@@ -192,16 +208,29 @@ async def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--checkpoint", type=Path, required=True)
     parser.add_argument("--port", type=int, default=18379)
-    parser.add_argument("--reach-head", type=Path, help="B601-DM static reach adaptation (simulation only)")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--steering", type=Path, help="Steer native SX camera tokens toward the virtual YAM view")
+    group.add_argument("--reach-head", type=Path, help="B601-DM static reach adaptation (simulation only)")
     args = parser.parse_args()
     path = args.checkpoint.resolve(strict=True)
     backend = Backend(path, args.reach_head)
     server_id = "ora" if args.reach_head is None else "sx-reach-" + digest(args.reach_head)
+    await serve(backend, path, args.port, server_id, args.steering)
+
+
+async def serve(backend, path, port, server_id, steering=None):
+    checkpoint = digest(path / "model.safetensors")
+    if steering is not None:
+        from scripts.eval.sx_steering import Steering
+
+        backend.steering = Steering(steering, checkpoint, "cuda")
+        backend.engine.model.visual.merger.register_forward_hook(backend.steering)
+        server_id = "sx-steer-" + backend.steering.digest
     cfg = backend.policy.model_cfg
     server = StreamingInferenceServer(
         backend,
         StreamingServerCfg(
-            checkpoint_sha256=digest(path / "model.safetensors"),
+            checkpoint_sha256=checkpoint,
             config_sha256=digest(path / "config.json"),
             camera_keys=CAMERAS,
             camera_shapes=((450, 600, 3),) * 3,
@@ -212,12 +241,12 @@ async def main():
             replan_stride=cfg.trained_replan_stride,
             action_start_offset_steps=cfg.trained_action_start_offset_steps,
             max_context_tokens=CONTEXT,
-            port=args.port,
+            port=port,
             server_id=server_id,
         ),
     )
     async with server.serve():
-        print(f"SIM_READY {torch.cuda.get_device_name()} 127.0.0.1:{args.port}", flush=True)
+        print(f"SIM_READY {torch.cuda.get_device_name()} 127.0.0.1:{port}", flush=True)
         await asyncio.Future()
 
 

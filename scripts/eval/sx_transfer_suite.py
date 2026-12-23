@@ -11,7 +11,7 @@ import numpy as np
 
 from ora.playground.stations.sx_sim import MOUNTS, WORKSPACE, Station
 from scripts.eval.sx_audit import audit
-from scripts.eval.sx_native import run
+from scripts.eval.sx_native import add_view_options, check_steering, run
 
 CHECKPOINT = "0e2b03e6a19cdfa0ba7eb0df8831ab181622934b37a345f7688bdf3a9bad6884"
 # Two sides per core instruction and two new physical outcomes on distinct props.
@@ -161,6 +161,11 @@ def locked(path, content):
         raise ValueError(f"changed inputs in {path}")
 
 
+def unreachable(results, cases, required):
+    """Check after a complete scene so each body has the same denominator."""
+    return [v for v in MOUNTS if sum(not r["success"] for r in results if r["variant"] == v) > cases - required]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
@@ -169,9 +174,11 @@ def main():
     parser.add_argument(
         "--depth-alignment", action="store_true", help="Assist approaches using the initial overhead depth image"
     )
+    add_view_options(parser)
     parser.add_argument("--adapter", type=Path, help="Shared contact response NPZ")
     parser.add_argument("--unseen", action="store_true", help="Use the held-out fixture suite")
     parser.add_argument("--replay", action="store_true")
+    parser.add_argument("--require-wins", type=int, help="Stop after a scene if any body cannot reach this win count")
     parser.add_argument(
         "--observe-chunks", type=int, help="Continue fixture trials after scoring at the original deadline"
     )
@@ -192,6 +199,8 @@ def main():
     else:
         trials = [case(args.seed + i, *spec) for i, spec in enumerate(CASES)]
         score_trial = evaluate
+    if args.require_wins is not None and not 1 <= args.require_wins <= len(trials):
+        parser.error("--require-wins must be between 1 and the number of scenes")
     modules = [
         Path(__file__),
         *[Path(__file__).with_name(f"sx_{n}.py") for n in ("native", "audit")],
@@ -203,7 +212,13 @@ def main():
     if args.unseen:
         modules.append(Path(__file__).with_name("sx_unseen.py"))
     digest = hashlib.sha256(args.adapter.read_bytes()).hexdigest() if args.adapter else None
+    steering = hashlib.sha256(args.steering.read_bytes()).hexdigest() if args.steering else None
+    if steering:
+        modules.extend(Path(__file__).with_name(p + ".py") for p in ("serve_sx_sim", "sx_steering"))
     manifest = dict(
+        require_wins=args.require_wins,
+        native_views=args.native_views or steering is not None,
+        steering_sha256=steering,
         checkpoint=CHECKPOINT,
         depth_alignment=args.depth_alignment or args.adapter is not None,
         adapter_sha256=digest,
@@ -236,6 +251,8 @@ def main():
                         chunks=trial["chunks"],
                         scene=scene,
                         chat=None,
+                        steering=args.steering,
+                        native_views=args.native_views,
                         model=args.model,
                     )
                     with log.open("x") as stream:
@@ -250,6 +267,11 @@ def main():
                 or report["summary"]["depth_alignment"] != manifest["depth_alignment"]
             ):
                 raise ValueError("wrong depth alignment setting")
+            summary = report["summary"]
+            check_steering(summary["server"], args.steering)
+            views = ("native", "native") if manifest["native_views"] else ("yam", "yam_with_native_fallback")
+            if summary.get("steering_sha256") != steering or (summary["wrists"], summary["overhead"]) != views:
+                raise ValueError("steering or view mismatch")
             score = score_trial(trial, report)
             if "deadline" in trial:
                 original = dict(trial, chunks=trial["deadline"])
@@ -272,6 +294,11 @@ def main():
                 round(score["peak_held_lift_m"], 3),
                 flush=True,
             )
+        if args.require_wins is not None:
+            failed = unreachable(results, len(trials), args.require_wins)
+            if failed:
+                print("UNREACHABLE", args.require_wins, "of", len(trials), *failed, flush=True)
+                break
     for variant in MOUNTS:
         group = [s for s in results if s["variant"] == variant]
         print(variant, sum(s["success"] for s in group), "/", len(group))
