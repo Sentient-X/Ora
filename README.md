@@ -55,11 +55,11 @@ You can test Ora in simulation from the terminal. Start with one trial where the
 
 ### Run Sentient-X robots in MuJoCo
 
-The [Sentient-X simulation guide](docs/sx-sim.md) runs the bimanual B601-DM and SO-101 with
-Ora's headless suite. The optional station reads a local SX registry and never opens hardware.
-It includes a scripted reach check and a BF16 policy path for a DGX Spark.
-For the B601-DM, [fit a static reach head](docs/sx-sim.md#adapt-ora-to-the-b601-dm-reach-task)
-on frozen Ora features and test it on standard and wider disk placements.
+[Run native Ora on SX bodies](docs/sx-sim.md#use-native-ora-on-different-robot-bodies)
+with a bimanual B601-DM, an AgileX PiPER pair or the Sentient static upper body.
+The same streaming policy takes a free-form instruction, three camera views and
+measured hand poses. Change the robot or tabletop objects independently. The
+simulation uses the local SX registry and can run inference on a DGX Spark.
 
 ### Use the simulation playground
 

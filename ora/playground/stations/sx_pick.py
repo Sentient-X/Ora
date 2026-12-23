@@ -15,24 +15,6 @@ HOME = (-0.55, -1.65, -1.5, 1.42079633, 0, -0.55)
 
 
 def add_scene(spec):
-    spec.option.cone = mj.mjtCone.mjCONE_ELLIPTIC
-    spec.option.impratio = 10
-    # The one-piece URDF convex hull bridges the pad to the rack across
-    # the jaw opening. Retain that hull for table contact. For block
-    # contact approximate the two parts separately in each finger frame.
-    for side in ("left", "right"):
-        for finger, sign in (("left", 1), ("right", -1)):
-            body = spec.body(f"{side}_gripper_{finger}")
-            for geom in body.geoms:
-                if geom.contype:
-                    geom.contype = 8
-            for pos, size in (
-                ([0.006, sign * 0.013, 0], [0.006, 0.029, 0.008]),
-                ([-0.012, -sign * 0.031, 0], [0.046, 0.016, 0.019]),
-            ):
-                body.add_geom(
-                    type=mj.mjtGeom.mjGEOM_BOX, pos=pos, size=size, contype=1, conaffinity=0, rgba=[0] * 4, mass=0
-                )
     block = spec.worldbody.add_body(name="block", pos=[0.46, 0.41, REST])
     block.add_freejoint(name="block")
     block.add_geom(

@@ -151,3 +151,56 @@ The Spark run used a four-component head with SHA-256
 Development passed 32/32. The fixed head passed 40/40 on seeds 7000–7039
 and 60/60 on 7040–7099. Shuffling the first group passed 2/40. Use new
 seeds after any further tuning.
+
+## Transfer the native policy across bodies
+
+Use [the native simulation setup](../../../docs/sx-sim.md#use-native-ora-on-different-robot-bodies)
+for new instructions and objects. Keep the camera mounts, grasp transforms,
+jaw travel and home joint solutions fixed across scenes. The calibration
+reference is the YAM station at `HOME_Q`. The earlier fitted-head scores
+belong only to their original tasks.
+
+1. Use registry `fc3ed20e` and matching SX contracts and geometry. Run
+   `.venv-sx/bin/python -m pytest -q ora/tests/playground/test_sx_transfer.py`.
+   The three cells must match both grasp sites and all three cameras at home.
+   Swapping props must change the image while preserving the same free-space
+   response to identical commands. The full playground suite with Torch passed
+   43 tests on this checkout.
+2. Serve the released BF16 checkpoint on the Spark without a head option.
+   Check `SIM_READY`, forward the loopback port and keep one session active at a
+   time. Stop on an incompatible action space, missing cameras or a changed
+   checkpoint. Save an interrupted log separately and repeat only incomplete
+   episodes in fresh sessions. End the server after the final inference.
+3. Run a paired scene check. Change the cylinder side and color while leaving
+   the question, instruction, sampling seed and body calibration unchanged.
+   Compare the measured distance of each hand to the object separately from
+   the answer. Keep object coordinates out of the action path.
+
+```bash
+mkdir -p .cache/native
+for robot in bimanual-b601-dm bimanual-piper sentient-static-upper-body; do
+  .venv-sx/bin/python -m scripts.eval.sx_native --variant "$robot" \
+    --scene envs/sx-sim/objects.xml --seed 127 --chunks 7 \
+    --prompt 'Reach toward the cylinder with the hand closest to it.' \
+    --chat 'What color is the cylinder? Answer in one word.' \
+    --output ".cache/native/$robot-blue.jsonl"
+done
+```
+
+For the cube instruction in the guide, replaying all 90 chunks from seed 54
+reproduced each recorded anchor, native joint vector and end-effector state.
+B601-DM lifted 120 mm, PiPER lifted 4 mm and the upper body lifted 281 mm
+with table contact. None completed a clean placement in five seconds.
+
+| Symptom | Cause | Correction |
+| --- | --- | --- |
+| The static body matches the reference at home but misses predicted poses by 71 mm | The initial base placement puts the tabletop near a reach limit | Check a volume of both arms' poses. Lowering the simulated clamp 200 mm and resolving home brought the peak residual to 5.82 mm on seed 54. |
+| Duplicate geometry names or invalid solid volumes during import | The static CAD contains repeated labels and thin surfaces | Remove redundant display names, import mesh shells and retain the URDF link inertias. |
+| A color answer looks correct with no evidence of visual grounding | The movement instruction names the color | Remove both the color and the arm choice from the instruction. Swap the object with a distractor and compare the responses. |
+| B601-DM finishes 13.8 mm from goal yet fails the strict check at 46 chunks | It lost bilateral contact after a held sample at 12.9 mm, before the 12 mm lowering requirement | Keep the failure. Inspect contact continuity and closure at release separately from final position. |
+
+With seed 127 and the two cylinder layouts in the guide, all six trials
+named the color and approached with the nearer hand. After seven chunks,
+distances to the cylinder center ranged from 62.3 to 157.3 mm. Neither
+the question nor the instruction supplied the color or side. Both attributes
+changed together, so test them independently before claiming generalization.

@@ -2,7 +2,7 @@
 
 Run from a source checkout with python -m scripts.eval.serve_sx_sim. Simulation
 only. The Transformers fallback trades latency for portability, and supports
-the fixed camera contract and observation turns used by the headless suite.
+native observation, operator chat and assistant prefill turns in the same session.
 """
 
 import argparse
@@ -13,19 +13,24 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import torch
-from transformers import Qwen3_5ForConditionalGeneration
-from transformers.cache_utils import DynamicLayer
 
 from ora.inference.checkpoint import policy_precision
 from ora.inference.streaming import (
     StreamingInferenceServer,
     StreamingServerCfg,
 )
-from ora.playground.presets import SIM
-from serving.sglang.serve import CAMERAS, EMBODIMENT, EngineSession, FastProtocolProcessor, Policy, SglangSession
+from ora.playground.presets import SERVING, SIM
+from serving.sglang.serve import (
+    CAMERAS,
+    EMBODIMENT,
+    EngineSession,
+    FastProtocolProcessor,
+    Policy,
+    SglangBackend,
+    SglangSession,
+)
 
 CONTEXT = 8192
-MAX_DECODE = 512
 
 
 class TransformersEngine(EngineSession):
@@ -40,72 +45,100 @@ class TransformersEngine(EngineSession):
     async def close(self):
         self.cache = None
 
-    async def generate(self, prepared, sampling_rule, *, force=None, guard=None):
-        return await asyncio.to_thread(self._generate, prepared, sampling_rule, force, guard)
+    async def generate(
+        self, prepared, sampling_rule, *, force=None, chat=False, guard=None, prefill=False, base=None, evict=False
+    ):
+        return await asyncio.to_thread(
+            self._generate, prepared, sampling_rule, force, chat, guard, prefill, base, evict
+        )
 
     @torch.inference_mode()
-    def _generate(self, turn, rule, force, guard):
-        ids = turn.input_ids[None].cuda()
-        pos = turn.position_ids[:, None].cuda() + self.next_position
-        media = dict(pixel_values=turn.pixel_values, image_grid_thw=turn.image_grid_thw.cuda())
+    def _generate(self, turn, rule, force, chat, guard, prefill, base, evict):
+        device = self.rng.device
+        ids = turn.input_ids[None].to(device)
+        origin = self.next_position if base is None else base
+        pos = turn.position_ids.reshape(3, 1, -1).to(device) + origin
+        # A follow-up may be text only. Media chat can also contain video segments
+        # with their own K/V lifetimes and a common position origin.
+        media = {key: value.to(device) for key, value in (turn.video or {}).items()}
+        if turn.pixel_values is not None:
+            media.update(pixel_values=turn.pixel_values, image_grid_thw=turn.image_grid_thw.to(device))
         retained = self.resident_tokens
-        if retained + ids.numel() + MAX_DECODE > CONTEXT:
+        available = self.cfg.max_context_tokens - retained - ids.numel()
+        if available < self.n_slots + 3:
             raise RuntimeError("context budget exhausted")
         output = []
         params = dict(
-            self.custom_params, sampling=rule, guard=guard, force=force, __req__=SimpleNamespace(output_ids=output)
+            self.custom_params,
+            sampling=rule,
+            guard=guard,
+            force=force,
+            chat=chat,
+            __req__=SimpleNamespace(output_ids=output),
         )
         self.tokens["in"] += ids.numel()
         self.tokens["turn_in"] = ids.numel()
-        for _ in range(MAX_DECODE):
+        for _ in range(min(self.cfg.max_text_tokens + 2, available)):
             result = self.engine(
                 input_ids=ids, position_ids=pos, past_key_values=self.cache, use_cache=True, logits_to_keep=1, **media
             )
             self.cache = result.past_key_values
+            if prefill:
+                # The forced boundary is discarded before consumption, so only
+                # the supplied prompt updates the recurrent state.
+                return self._finish("text", [], pos, evict)
             logits = self.processor(result.logits[:, -1].float(), [params])
             token = torch.multinomial(logits.softmax(-1), 1, generator=self.rng)
             value = token.item()
             if value == self.protocol.done_token_id:
-                return "done", [value], False
+                return self._finish("done", [*output, value], pos, False)
             if value in (self.terminal_id, self.terminal_b_id):
-                tokens = output[:-2]
-                self.tokens["out"] += len(tokens)
-                self.tokens["turn_out"] = len(tokens)
-                if output[0] == self.protocol.think_token_id:
-                    self.next_position = int(pos.max()) + 1
-                    self.resident_tokens = self.cache.get_seq_length()
-                    return "text", tokens + [self.protocol.stop_token_id], False
-                if len(tokens) != self.n_slots:
+                # <im_end> and newline were both consumed. Keep the stop token
+                # for reasoning/chat events, omit both from FSQ action codes.
+                if force is not None or output[0] == self.protocol.think_token_id:
+                    return self._finish("text", output[:-1], pos, False)
+                if len(output) != self.n_slots + 2:
                     raise RuntimeError("incomplete Ora action suffix")
-                # Action turns update the recurrent state but leave no attention
-                # history. Text turns keep both, as in Ora's streaming engines.
-                for layer in self.cache.layers:
-                    if isinstance(layer, DynamicLayer):
-                        layer.crop(retained)
-                if self.cache.get_seq_length() != retained:
-                    raise RuntimeError("failed to evict action attention")
-                return "action", tokens, value == self.terminal_b_id
+                return self._finish("action", output[:-2], pos, True, value == self.terminal_b_id)
             output.append(value)
             ids, pos, media = token, (pos.max() + 1).expand(3, 1, 1), {}
-        raise RuntimeError("simulation decode limit reached")
+        # The final sampled token has not entered the cache.
+        return self._finish("truncated", output, pos - 1, False)
+
+    def _finish(self, kind, tokens, last_position, evict, fired=False):
+        self.tokens["out"] += len(tokens)
+        self.tokens["turn_out"] = len(tokens)
+        self.turn += 1
+        if evict:
+            from transformers.cache_utils import DynamicLayer
+
+            # Evict only attention. Recurrent state survives action turns and
+            # intermediate video segments, as in the upstream streaming engine.
+            for layer in self.cache.layers:
+                if isinstance(layer, DynamicLayer):
+                    layer.crop(self.resident_tokens)
+            if self.cache.get_seq_length() != self.resident_tokens:
+                raise RuntimeError("failed to evict turn attention")
+        else:
+            self.next_position = int(last_position.max()) + 1
+            self.resident_tokens = self.cache.get_seq_length()
+        return kind, tokens, fired
 
 
 class Episode(SglangSession):
     engine_session_cls = TransformersEngine
 
-    async def infer_chat(self, chat):
-        raise ValueError("this simulation evaluator accepts observation turns only")
-        yield  # async generator contract
 
+class Backend(SglangBackend):
+    """Reuse Ora's capabilities and media budgeting with an in-process decoder."""
 
-class Backend:
-    supports_chat_attachments = False
-    supports_decode_options_override = True
-    action_temperature_max = 1.0
     default_sampling = SIM
     prevent_repeats = adaptive_action_temperature = force_opening_reasoning = True
 
     def __init__(self, checkpoint, head_path=None):
+        from transformers import Qwen3_5ForConditionalGeneration
+
+        self.action_temperature_max = 1.0
         self.head = None
         if head_path is not None:
             import numpy as np
@@ -113,12 +146,19 @@ class Backend:
             with np.load(head_path, allow_pickle=False) as head:
                 self.head = dict(head)
             self.supports_decode_options_override = False
+            self.supports_chat_attachments = self.supports_chat_attachments_with_observation = False
+            self.supports_assistant_prefill = self.supports_chat_reasoning_override = False
+            self.supports_chat_video_sampling = self.supports_proprioception_options = False
         if policy_precision(checkpoint) != "bf16":
             raise ValueError("supply the released Ora BF16 checkpoint")
         self.policy = Policy(checkpoint, max_input_tokens=CONTEXT)
         self.processor = FastProtocolProcessor()
         self.fsq = self
-        self.session_cfg = SimpleNamespace(newline_token_id=self.policy.newline_token_id)
+        self.session_cfg = SimpleNamespace(
+            newline_token_id=self.policy.newline_token_id,
+            max_context_tokens=CONTEXT,
+            max_text_tokens=SERVING["max_text_tokens"],
+        )
         self.engine = (
             Qwen3_5ForConditionalGeneration.from_pretrained(
                 checkpoint,

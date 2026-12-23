@@ -5,20 +5,18 @@ from __future__ import annotations
 import xml.etree.ElementTree as ET
 from collections.abc import Callable
 from functools import cache
+from pathlib import Path
 
 import mujoco as mj
 import numpy as np
-from sx_embodiments import embodiments
 from sx_embodiments.kinematics import Kinematics
-from sx_embodiments.layout import ChannelKind
-from sx_embodiments.materialize import materialized
+from sx_embodiments.materialize import loadable_description
 from sx_embodiments.tool_frames import Jaws, tool_frames
-from sx_geometry import Pose6D, mat_to_quat, quat_angle, solve_ik
+from sx_geometry import mat_to_quat, quat_angle
 from sx_geometry.frames import FLU, RDF, RUB, Frame, Transform, recorded
 
 from ora.playground.stations import sx_pick
-from ora.robot.controllers import EefPoseController
-from ora.utils.math_utils import rotmat_to_rot6d
+from ora.playground.stations.sx_body import B601, MOUNTS, SIDES, STATIC, Layout, Mount, Transfer, resolve
 from serving.sglang.omni_yam.kinematics import STATION_MJCF, package_root
 
 # Simulator starting configurations, radians. Mirror the pan for the right arm.
@@ -26,7 +24,7 @@ START = {
     "bimanual-b601-dm": (-0.50, -1.25, -1.20, 1.05, 0.0, 0.0),
     "bimanual-so101": (0.35, -0.4, 0.35, 0.46, 1.57),
 }
-SIDES = ("left", "right")
+WORKSPACE = "sx_workspace"
 TASK = "sx_reach"
 WIDE = "sx_reach_wide"
 PROMPT = "Hold the center of the left gripper 10 cm above the red disk."
@@ -70,16 +68,54 @@ def _yam_cameras() -> dict[str, tuple[Transform, float]]:
     return mounts
 
 
-def _scene(robot, tree: Kinematics, pick: bool) -> mj.MjModel:
-    path = materialized(robot)
-    root = ET.fromstring(path.read_bytes())
+def _split_fingers(spec):
+    # The one-piece URDF convex hull bridges the pad to the rack across
+    # the jaw opening. Retain that hull for table contact. For block
+    # contact approximate the two parts separately in each finger frame.
+    for side in ("left", "right"):
+        for finger, sign in (("left", 1), ("right", -1)):
+            body = spec.body(f"{side}_gripper_{finger}")
+            for geom in body.geoms:
+                if geom.contype:
+                    geom.contype = 8
+            for pos, size in (
+                ([0.006, sign * 0.013, 0], [0.006, 0.029, 0.008]),
+                ([-0.012, -sign * 0.031, 0], [0.046, 0.016, 0.019]),
+            ):
+                body.add_geom(
+                    type=mj.mjtGeom.mjGEOM_BOX, pos=pos, size=size, contype=1, conaffinity=0, rgba=[0] * 4, mass=0
+                )
+
+
+def _attach_objects(spec, path: Path):
+    """Namespace a passive prop collection in the cell's world frame."""
+    props = mj.MjSpec.from_file(str(path.resolve(strict=True)))
+    if props.actuators or props.cameras or props.keys:
+        raise ValueError("supply passive objects without actuators, cameras or keyframes")
+    for geom in props.geoms:
+        if geom.contype or geom.conaffinity:
+            # Props contact the robot (1), work surface (2) and each other (4).
+            geom.contype, geom.conaffinity = 4, 7
+    spec.attach(props, prefix="scene/", frame=spec.worldbody.add_frame())
+
+
+def _scene(robot, tree: Kinematics, mount: Mount, workspace: bool, scene: Path | None) -> mj.MjModel:
+    root = ET.fromstring(loadable_description(robot))
+    if robot.name == STATIC:
+        # Imported CAD reuses display names across multiple links.
+        for node in root.findall(".//visual") + root.findall(".//collision"):
+            node.attrib.pop("name", None)
     ET.SubElement(
-        ET.SubElement(root, "mujoco"), "compiler", meshdir=str(path.parent), discardvisual="false", fusestatic="false"
+        ET.SubElement(root, "mujoco"), "compiler", strippath="false", discardvisual="false", fusestatic="false"
     )
     spec = mj.MjSpec.from_string(ET.tostring(root, encoding="unicode"))
     spec.option.timestep = 1 / (30 * SUBSTEPS)
     spec.option.integrator = mj.mjtIntegrator.mjINT_IMPLICITFAST
-    spec.body("bimanual_origin").pos = [0.2525, 0, TABLE_Z]
+    if robot.name == STATIC:
+        # Thin CAD surfaces cannot define a solid volume. The URDF supplies link inertials.
+        for mesh in spec.meshes:
+            mesh.inertia = mj.mjtMeshInertia.mjMESH_INERTIA_SHELL
+    spec.bodies[1].pos = [mount.x, 0, TABLE_Z + mount.height]
     # Nominal gravity-compensated servos. URDF mesh hulls overlap at assembled
     # joints, so allow table contacts but exclude robot-robot contacts.
     for body in spec.bodies[1:]:
@@ -105,11 +141,11 @@ def _scene(robot, tree: Kinematics, pick: bool) -> mj.MjModel:
 
     for side, tool in zip(SIDES, tool_frames(robot), strict=True):
         grip = tool.grip
-        if not isinstance(grip, Jaws) or not tool.component.startswith(side + "_"):
+        if not isinstance(grip, Jaws) or not tool.component.startswith((side + "_", side + ".")):
             raise ValueError(f"expected a {side} jaw tool")
         # The registry signs parallel jaws by their largest component. Resolve
         # the sign once at assembly so +X is image-right in the YAM wrist view.
-        x = np.array(grip.closing_axis) * (-1 if robot.name == "bimanual-so101" else 1)
+        x = np.array(grip.closing_axis) * mount.jaw_sign
         z = np.array(grip.approach_axis)
         grasp_from_camera, fovy = _yam_cameras()[side]
         tool_from_grasp = recorded(
@@ -126,17 +162,26 @@ def _scene(robot, tree: Kinematics, pick: bool) -> mj.MjModel:
         body.add_camera(name=side, pos=tool_from_camera.translation, quat=tool_from_camera.pose.quaternion, fovy=fovy)
 
     world = spec.worldbody
+    # The clamped torso sits behind the rear table edge.
+    rear = mount.table_edge
     world.add_geom(
         name="table",
         type=mj.mjtGeom.mjGEOM_BOX,
-        pos=[0.55, 0, TABLE_Z - 0.025],
-        size=[0.65, 0.85, 0.025],
+        pos=[(1.2 + rear) / 2, 0, TABLE_Z - 0.025],
+        size=[(1.2 - rear) / 2, 0.85, 0.025],
         rgba=[0.83, 0.80, 0.73, 1],
         contype=2,
         conaffinity=1,
     )
-    if pick:
-        sx_pick.add_scene(spec)
+    if workspace:
+        spec.option.cone = mj.mjtCone.mjCONE_ELLIPTIC
+        spec.option.impratio = 10
+        if robot.name == B601:
+            _split_fingers(spec)
+        if scene is None:
+            sx_pick.add_scene(spec)
+        else:
+            _attach_objects(spec, scene)
     else:
         world.add_site(
             name="disk",
@@ -152,33 +197,41 @@ def _scene(robot, tree: Kinematics, pick: bool) -> mj.MjModel:
 
 
 class Station:
-    def __init__(self, variant: str, seed: int, task: str = TASK):
+    def __init__(self, variant: str, seed: int, task: str = TASK, *, scene: Path | None = None):
         self.pick = task == sx_pick.TASK
-        if self.pick and variant != "bimanual-b601-dm":
+        self.workspace = task == WORKSPACE
+        self.scene = scene
+        if scene is not None and not self.workspace:
+            raise ValueError("custom scenes require sx_workspace")
+        if self.pick and variant != B601:
             raise ValueError("pick and place requires bimanual-b601-dm")
-        self.tasks = (sx_pick.TASK,) if self.pick else (TASK, WIDE)
-        self.prompt = sx_pick.PROMPT if self.pick else PROMPT
-        if variant not in START:
-            raise ValueError(f"choose an sx_sim variant from {tuple(START)}")
+        if self.workspace and variant not in MOUNTS:
+            raise ValueError(f"choose a calibrated cell from {tuple(MOUNTS)}")
+        self.tasks = (task,) if self.pick or self.workspace else (TASK, WIDE)
+        self.prompt = "Move the left gripper up." if self.workspace else sx_pick.PROMPT if self.pick else PROMPT
+        # Preserve the original reach and pick benchmarks' starting scenes.
+        if variant in START and not self.workspace:
+            left = START[variant]
+            mount = Mount(
+                0.2525,
+                -1 if variant == "bimanual-so101" else 1,
+                sx_pick.HOME if self.pick else left,
+                (-left[0], *left[1:]),
+            )
+        elif variant in MOUNTS:
+            mount = MOUNTS[variant]
+        else:
+            raise ValueError(f"unsupported sx_sim variant {variant}")
         self.variant = variant
-        self.robot = embodiments[variant]
+        self.robot = resolve(variant)
         self.name = f"{self.robot.label} (MuJoCo)"
-        width = len(START[variant]) + 1
-        state = self.robot.state
-        if state.width != 2 * width or state.indices(ChannelKind.GRIPPER) != (width - 1, 2 * width - 1):
-            raise ValueError("expected two arm blocks, each ending in one gripper")
-        for i, coord in enumerate(state.coordinates):
-            if not coord.instance.startswith(SIDES[i // width] + "_"):
-                raise ValueError("registry must order the left arm before the right arm")
         self.tree = Kinematics.of(self.robot.urdf_bytes)
-        self.model = m = _scene(self.robot, self.tree, self.pick)
-        self.data, self.plan = mj.MjData(m), mj.MjData(m)
+        self.model = m = _scene(self.robot, self.tree, mount, self.pick or self.workspace, self.scene)
+        self.data = mj.MjData(m)
         self.renderer = None
         self.timing = {}
-        # Never assume MuJoCo order equals registry order. B601 has two extra mimic joints.
-        ids = np.array([m.joint(name).id for name in self.robot.joint_names]).reshape(2, width)
-        self.qpos, self.dofs = m.jnt_qposadr[ids], m.jnt_dofadr[ids]
-        self.lo, self.hi = np.moveaxis(m.jnt_range[ids], -1, 0)
+        self.layout = Layout(self.robot, m, mount)
+        self.transfer = Transfer(m, self.layout)
         self.reset(seed, task)
 
     def describe(self) -> dict:
@@ -188,7 +241,7 @@ class Station:
             seed=self.seed,
             variant=self.variant,
             state_dim=20,
-            gripper="linear" if self.variant == "bimanual-b601-dm" else "crank",
+            gripper="crank" if self.variant in ("bimanual-so101", STATIC) else "linear",
             shapes=[SHAPE] * 3,
             preset="abc-sim",
             sim_clock="lockstep",
@@ -204,19 +257,21 @@ class Station:
         self.seed = self.seed if seed is None else seed
         rng = np.random.default_rng(self.seed)
         mj.mj_resetData(self.model, self.data)
-        home = self.hi.copy()
-        home[:, :-1] = START[self.variant]
-        home[1, 0] *= -1
-        if self.pick:
-            home[0, :-1] = sx_pick.HOME
+        home = self.layout.home
         self.data.ctrl[:] = home.ravel()
         initial = self.tree.coordinates(dict(zip(self.robot.joint_names, home.ravel(), strict=True)))
         for name, value in initial.items():
             self.data.joint(name).qpos[0] = value
         mj.mj_forward(self.model, self.data)
-        if self.pick:
-            self.goal = sx_pick.place(self.model, self.data, rng)
-            self.progress = sx_pick.Progress(self.data.body("block").xpos[:2].copy())
+        if self.pick or self.workspace:
+            if self.scene is None:
+                self.goal = sx_pick.place(self.model, self.data, rng)
+            if self.pick:
+                self.progress = sx_pick.Progress(self.data.body("block").xpos[:2].copy())
+            else:
+                self.table_hit = False
+                self.table_id = self.model.geom("table").id
+                self.robot_collision = (self.model.geom_contype & (1 | 8)) != 0
             self.anchor = None
         else:
             if self.task == WIDE:
@@ -227,6 +282,7 @@ class Station:
                 offset = rng.uniform(-0.025, 0.025, 2)
             self.place_disk(offset)
         self.max_tracking_m = self.max_tracking_rad = 0.0
+        self.ik_error_m = self.ik_error_rad = 0.0
         self.timing.clear()
         return self.describe()
 
@@ -244,11 +300,12 @@ class Station:
         return self.metrics()
 
     def joints(self) -> np.ndarray:
-        # q14 is UI telemetry only. Leave SO-101's absent sixth joint at zero.
-        native = self.data.qpos[self.qpos]
+        # q14 is the playground display only. Full FK and IK always use native joints.
+        native = self.data.qpos[self.layout.qpos]
         out = np.zeros((2, 7), dtype=np.float32)
-        out[:, : native.shape[1] - 1] = native[:, :-1]
-        out[:, 6] = np.clip((self.hi[:, -1] - native[:, -1]) / (self.hi[:, -1] - self.lo[:, -1]), 0, 1)
+        for row, arm, jaw in zip(out, self.layout.arms, self.layout.jaws, strict=True):
+            row[: min(6, len(arm))] = native[arm[:6]]
+            row[6] = self.layout.closure(native, jaw)
         return out.ravel()
 
     def views(self) -> list[np.ndarray]:
@@ -263,14 +320,7 @@ class Station:
     frames = views
 
     def state(self) -> np.ndarray:
-        q = self.joints()
-        state = np.empty((2, 10), dtype=np.float32)
-        for i, side in enumerate(SIDES):
-            site = self.data.site(side)
-            state[i, :3] = site.xpos
-            state[i, 3:9] = rotmat_to_rot6d(site.xmat.reshape(3, 3))
-            state[i, 9] = q[7 * i + 6]
-        return state.ravel()
+        return self.transfer.encode(self.data)
 
     def capture_state(self) -> np.ndarray:
         self.anchor = self.state()
@@ -280,11 +330,26 @@ class Station:
         return dict(images=self.views(), q=self.joints(), state=self.capture_state(), metrics=self.metrics())
 
     def distance(self) -> float:
+        if self.workspace:
+            raise ValueError("free instructions have no scoring target")
         if self.pick:
             return float(np.linalg.norm(self.data.body("block").xpos[:2] - self.goal[:2]))
         return float(np.linalg.norm(self.data.site("left").xpos - self.goal))
 
     def metrics(self) -> dict:
+        if self.workspace:
+            # Free instructions have no automatic success oracle.
+            return dict(
+                variant=self.variant,
+                embodiment_id=str(self.robot.id),
+                sim_s=self.data.time,
+                native_q=self.data.qpos[self.layout.qpos].tolist(),
+                max_tracking_m=self.max_tracking_m,
+                max_tracking_rad=self.max_tracking_rad,
+                table_hit=self.table_hit,
+                max_ik_m=self.ik_error_m,
+                max_ik_rad=self.ik_error_rad,
+            )
         return dict(
             variant=self.variant,
             embodiment_id=str(self.robot.id),
@@ -295,68 +360,34 @@ class Station:
             **(self.progress.metrics() if self.pick else dict(success=self.held >= 3)),
         )
 
-    def _solve(self, i: int, goal):
-        m, d = self.model, self.plan
-        site = d.site(SIDES[i])
-        indices = self.qpos[i, :-1]
-
-        def forward(q):
-            d.qpos[indices] = q
-            mj.mj_kinematics(m, d)
-            mj.mj_comPos(m, d)
-            return site.xpos.copy(), mat_to_quat(site.xmat.reshape(3, 3))
-
-        def jacobian(q):
-            jac = np.empty((6, m.nv))
-            mj.mj_jacSite(m, d, jac[:3], jac[3:], site.id)
-            return jac[:, self.dofs[i, :-1]]
-
-        return solve_ik(
-            forward,
-            jacobian,
-            goal,
-            d.qpos[indices],
-            joint_limits=(self.lo[i, :-1], self.hi[i, :-1]),
-            max_iters=16,
-            rot_weight=0.08,
-            step_clip=0.08,
-            damping=0.01,
-        )
+    def _contacts(self, tick=False):
+        if self.pick:
+            self.progress.update(self.model, self.data, tick=tick)
+        else:
+            for contact in self.data.contact:
+                if (
+                    contact.efc_address >= 0
+                    and self.table_id in contact.geom
+                    and self.robot_collision[contact.geom].any()
+                ):
+                    self.table_hit = True
+                    break
 
     def execute(self, actions, anchor, on_tick: Callable, speed=1.0, on_start=None) -> dict:
         if self.anchor is None or (anchor is not None and not np.array_equal(anchor, self.anchor)):
             raise ValueError("capture a fresh observation before executing")
-        chunk = np.asarray(actions, dtype=np.float64)
-        if chunk.shape != (5, 20) or not np.isfinite(chunk).all():
-            raise ValueError("expected five finite 20D Ora actions")
-        rows = chunk.reshape(-1, 2, 10)
-        if np.any((rows[:, :, 9] < 0) | (rows[:, :, 9] > 1)):
-            raise ValueError("gripper closure must be in [0, 1]")
-        # Validate and plan every row against one capture before touching the simulation.
-        base = self.anchor.astype(np.float64).reshape(2, 10)
-        rotation = EefPoseController._rot6d_to_matrix
-        self.plan.qpos[:] = self.data.qpos
-        knots = []
-        for row in rows:
-            goals = []
-            target = np.empty_like(self.lo)
-            for i, (ref, delta) in enumerate(zip(base, row, strict=True)):
-                goal = Pose6D(ref[:3] + delta[:3], rotation(delta[3:9], "action") @ rotation(ref[3:9], "state"))
-                goals.append(goal.to_pose())
-                result = self._solve(i, goals[-1])
-                target[i, :-1] = result.q
-                target[i, -1] = self.hi[i, -1] - delta[9] * (self.hi[i, -1] - self.lo[i, -1])
-            self.plan.qpos[self.qpos] = target
-            knots.append((target.ravel(), goals))
+        knots, solves = self.transfer.targets(actions, self.anchor, self.data.qpos[self.layout.qpos])
+        self.ik_error_m = max(self.ik_error_m, max(r.position_error for r in solves))
+        self.ik_error_rad = max(self.ik_error_rad, max(r.orientation_error for r in solves))
         self.anchor = None
         if on_start is not None:
             on_start()  # pipelined client captures the next anchor before the first tick
         for knot, goals in knots:
             self.data.ctrl[:] = knot
-            if self.pick:
+            if self.pick or self.workspace:
                 for _ in range(SUBSTEPS):
                     mj.mj_step(self.model, self.data)
-                    self.progress.update(self.model, self.data)
+                    self._contacts()
             else:
                 mj.mj_step(self.model, self.data, nstep=SUBSTEPS)
             mj.mj_forward(self.model, self.data)
@@ -366,8 +397,8 @@ class Station:
                 angle = quat_angle(mat_to_quat(site.xmat.reshape(3, 3)), goal.quaternion)
                 self.max_tracking_rad = max(self.max_tracking_rad, angle)
                 self.max_tracking_m = max(self.max_tracking_m, float(np.linalg.norm(site.xpos - goal.position)))
-            if self.pick:
-                self.progress.update(self.model, self.data, tick=True)
+            if self.pick or self.workspace:
+                self._contacts(tick=True)
             else:
                 self.held = self.held + 1 if self.distance() < 0.035 else 0
             on_tick()
@@ -382,4 +413,8 @@ class Station:
 def make(args) -> Station:
     if args.preset not in (None, "abc-sim") or args.sim_clock not in (None, "lockstep"):
         raise ValueError("sx_sim requires the abc-sim preset and lockstep clock")
-    return Station(args.variant or "bimanual-b601-dm", args.seed, args.task or TASK)
+    return Station(
+        args.variant or "bimanual-b601-dm",
+        args.seed,
+        TASK if args.task in (None, "hang_mug_on_mug_rack") else args.task,
+    )

@@ -4,12 +4,15 @@ Run the simulator and the model separately. Only the simulator needs the Sentien
 The policy receives the same three RGB views and 20-value end-effector state as Ora's ABC preset.
 The station maps the predictions onto the selected robot in MuJoCo. There is no hardware driver.
 
+For free instructions, follow [native Ora](#use-native-ora-on-different-robot-bodies) after setup.
+
 ## Install and test the station
 
 Start in the Ora repository. Point `SX` to a local SX checkout with its matching
 [`packages/sx-embodiments`](https://github.com/Sentient-X/embodiments) populated.
-The tested registry revision is
-[`cf1b082a`](https://github.com/Sentient-X/embodiments/commit/cf1b082acaf42c3580adb8d1bd290dc05e81e54e).
+For the native three-body evaluation we used SX at `48886234` with registry
+[`fc3ed20e`](https://github.com/Sentient-X/embodiments/commit/fc3ed20e26a9b9d8e78b3e77d22faf11316fcd1e).
+The earlier fitted-head experiments used `cf1b082a`.
 Use the packages from the same checkout so the registry, contracts and IK solver agree.
 The contracts and geometry packages require SX access. No SX source or meshes are bundled here.
 
@@ -18,7 +21,7 @@ SX=/path/to/sx
 uv venv --python 3.12 .venv-sx
 uv pip install --python .venv-sx/bin/python --no-sources -r envs/sx-sim/requirements.txt \
   -e "$SX/packages/sx-contracts" -e "$SX/packages/sx-geometry" -e "$SX/packages/sx-embodiments"
-.venv-sx/bin/python -m pytest -q ora/tests/playground/test_sx_sim.py
+.venv-sx/bin/python -m pytest -q ora/tests/playground/test_sx_{sim,transfer}.py
 ```
 
 On a headless Linux station with GPU rendering, export `MUJOCO_GL=egl` before running tests or the station.
@@ -39,8 +42,10 @@ Use an existing Ora server with the ABC camera contract, or run the following fr
 the Ora checkout on a DGX Spark with CUDA 13. The ARM64 path uses Transformers and
 the BF16 policy. It reuses Ora's streaming protocol, observation processor, token
 constraints and action decoder. It is intended for short lockstep trials. It has an
-8,192-token context and a 512-token per-turn limit, and uses Ora's standard repeat guard and adaptive
-action temperature. It omits the drafter and operator chat.
+8,192-token context and a 2,048-token text budget, and uses Ora's standard repeat guard and adaptive
+action temperature. The head-free backend supports operator chat and assistant prefill.
+The drafter is omitted. Video attachments require TorchCodec and have not been
+qualified on this Spark.
 
 ```bash
 uv venv --python 3.12 .venv-policy
@@ -54,6 +59,146 @@ OMP_NUM_THREADS=4 .venv-policy/bin/python -m scripts.eval.serve_sx_sim --checkpo
 
 Wait for `SIM_READY`. If the GPU is remote, forward its loopback port from the
 station host with `ssh -N -L 127.0.0.1:18379:127.0.0.1:18379 user@your-spark`.
+
+## Use native Ora on different robot bodies
+
+Start the BF16 server above without a head argument. On the simulation host, run
+these commands at the fork root. The client uses a fresh output file per run.
+
+```bash
+mkdir -p .cache/native
+for robot in bimanual-b601-dm bimanual-piper sentient-static-upper-body; do
+  .venv-sx/bin/python -m scripts.eval.sx_native --variant "$robot" \
+    --prompt 'Pick up the red cube with the left gripper and place it on the green circle.' \
+    --seed 54 --chunks 30 --output ".cache/native/$robot.jsonl"
+done
+```
+
+The default scene has a randomized free cube and a visual target. Change
+`--prompt` to give a different instruction. To change the objects, pass a
+passive MJCF file in metres, with the working surface at world Z = 0.75 m.
+For example, this changes the scene, instruction and mid-episode question.
+
+```bash
+.venv-sx/bin/python -m scripts.eval.sx_native --variant bimanual-piper \
+  --scene envs/sx-sim/objects.xml --seed 127 --chunks 7 \
+  --prompt 'Reach toward the cylinder with the hand closest to it.' \
+  --chat 'What color is the cylinder? Answer in one word.' \
+  --output .cache/native/cylinder.jsonl
+```
+
+For a paired check, copy the XML and move the cylinder from Y = −0.21 m
+to +0.21 m. Move the bar from +0.20 m to −0.20 m and set the cylinder
+RGBA to `0.94 0.03 0.04 1`. Keep the text and seed the same and choose a
+fresh output file. Score the color reply and the hand motion independently.
+
+The scene owns objects only. The station owns the robot, table, lighting,
+cameras, actuators and physics clock. Object names get a `scene/` prefix.
+The loader maps colliding props into the cell's contact groups. Leave out
+the robot, cameras, keyframes and actuators. The seed controls sampling
+and default object placement. A supplied XML defines its own initial poses.
+
+### Where the transfer happens
+
+- **Model** — `StreamingPolicyClient` opens one session with the registry
+  identity and user instruction. Ora sees three RGB images and a measured
+  20-value state. It retains its native reasoning, operator turns, recurrent
+  state, FSQ action decoder and task-done signal. The Spark server runs
+  the released BF16 weights on the GB10. No per-task training, trajectory
+  retrieval or target coordinates enter the model path.
+- **Cell** — `sx_body.py` defines a fixed mount and native joint solution for
+  each body. The reference is the pair of measured YAM grasp poses from
+  `HOME_Q` and the bundled station MJCF. Both wrist cameras follow their
+  registry-derived grasp frames. The top camera stays in the world frame.
+  These are virtual cameras. Matching the poses leaves visible differences
+  in the arms, jaws and occlusions.
+- **Action** — `Transfer.encode` reads the measured left and right hand
+  poses and normalized closures. `Transfer.targets` consumes only the
+  five native action rows, their measured anchor and the current robot
+  coordinates. It uses world translation deltas, left-multiplied rotation
+  deltas and joint-limited IK. The next observation is taken at the start
+  of execution of the preceding chunk, as in ABC lockstep. The original
+  14-value playground joint preview is display-only. The upper body's
+  seventh arm joints, neck and torso remain in the full state and logs.
+- **Evidence** — JSONL records the checkpoint, prompt, embodiment, action
+  chunks, measured states, maximum IK residuals, tracking errors, table
+  contact and termination reason. A chunk budget is a time limit. Even a
+  model-done signal requires an independent check of the task outcome.
+  The open workspace never assigns a generic success score.
+
+| Variant | Native control | Simulation assumptions |
+| --- | --- | --- |
+| `bimanual-b601-dm` | Two six-axis arms, one jaw leader per side | The registry defines the base spacing. Separate rack and pad collision boxes preserve the gap between fingers. |
+| `bimanual-piper` | Two AgileX PiPER bodies composed through SX, each with a mirrored jaw follower | Ora expects two arm observations. This cell needs a pair, with bases at Y = ±0.31 m. |
+| `sentient-static-upper-body` | Seven joints per arm, four finger joints, torso and six neck joints | The two fingers share a normalized travel fraction with opposite signs. Torso yaw stays at zero. The neck is parked clear of the top view. The clamp is 0.20 m below the working surface, behind the table edge. This is a development body. |
+
+To bring up another compatible pair, register or compose it in SX, obtain
+the jaw frames and choose the camera roll sign, then solve both arm homes
+against the same YAM reference. Check the travel of every finger, sample the
+usable task volume and inspect the actual images. Matching home alone does
+not ensure the arms reach the work surface. Run `test_sx_transfer.py` to
+check home, wrist and top extrinsics, independent arm motion, native joint
+coverage, gripper mapping and invariance of commands under scene changes.
+
+For the static body we compared seven candidate base mounts offline, each
+with the same reference grasp poses at home. We replayed ten chunks each
+from two development instructions on seed 53. Changing the base from
+X = −0.11 m at table height to X = 0 m and 0.20 m below the table reduced
+the two worst position residuals from 70.6 and 54.5 mm to 8.1 and 5.3 mm.
+The mount stayed fixed for the subsequent cube and cylinder runs.
+
+### What the native runs established
+
+The same BF16 checkpoint, instruction and scene seed 54 ran for 30 chunks
+per robot. The table below reports measured cube motion over five seconds,
+with zero task-specific policy weights. Replay verified the measured anchors,
+poses and native joints from the recorded actions.
+
+| Body | Peak lift | Final horizontal error | Robot touched table | Worst IK position residual | Worst tracking error |
+| --- | ---: | ---: | --- | ---: | ---: |
+| B601-DM | 120.4 mm | 8.9 mm | No | 0.10 mm | 15.3 mm |
+| PiPER | 4.2 mm | 196.2 mm | No | 0.10 mm | 30.3 mm |
+| Static upper body | 280.8 mm | 212.7 mm | Yes | 5.82 mm | 51.1 mm |
+
+The IK residual measures the position error in the planned joint solution.
+Tracking error compares each requested grasp point with the measured pose
+after a 30 Hz control step. Contact and servo lag can affect the latter.
+Both columns give the worst value across both hands.
+
+None established a completed placement in that window. The B601-DM was
+holding the cube near the target. PiPER did not lift it clear. The static
+upper body lifted it after a table strike. The results separate a working
+interface from task generalization. They say nothing about hardware safety.
+Self-collision remains disabled and the servo parameters are nominal.
+
+Extending the B601-DM run to 46 chunks reproduced the first 30 action
+chunks exactly. The cube came to rest 13.8 mm from the center of the goal.
+The strict B601 contact scorer still failed. At the last 30 Hz sample with
+bilateral contact the cube was 12.9 mm above rest. Contact broke before a
+held sample at or below 12 mm. This is one scene with an extended horizon.
+
+The paired cylinder check used seed 127 and seven chunks per scene. All
+three bodies answered “Blue” on the right and “Red” on the left. The
+nearer hand moved farther than the other hand and reduced its distance to
+the cylinder in all six runs. No robot touched the table. Replay reproduced
+all 42 action chunks' measured anchors, states and native joint positions.
+
+| Body | Blue, right hand distance | Red, left hand distance |
+| --- | ---: | ---: |
+| B601-DM | 360.0 → 80.3 mm | 336.5 → 62.3 mm |
+| PiPER | 360.0 → 110.9 mm | 336.5 → 67.3 mm |
+| Static upper body | 360.0 → 157.3 mm | 336.5 → 71.5 mm |
+
+Distances run from grasp point to cylinder center. These two layouts change
+both side and color together. The test shows a change in approach direction
+and reply with a fixed prompt. It does not establish contact, independent
+color and side discrimination, or robustness to other scenes.
+
+The fitted-head experiments later in this guide use different starting poses
+and different action decoders. Their scores are specific to those experiments.
+
+## Run the original reach suite
+
 Run the headless suite locally in another terminal.
 
 ```bash
@@ -157,8 +302,9 @@ approach direction. The same grasp frame drives the state, IK, camera mount and 
   (294.23, 242.86) before and after arm motion.
 * The B601-DM retains its 1 m base spacing and 159.71 mm flange-to-grasp offset. YAM’s
   corresponding measurements are 620 mm and 134.7 mm. At matching pan and pitch,
-  the B601-DM and YAM grasp axes already agree. The camera change leaves the starting
-  joint positions, target locations and grasp centers intact.
+  the B601-DM and YAM grasp axes already agree. In the original reach suite the camera change
+  preserves the starting joint positions, target locations and grasp centers.
+  The open workspace uses the separate YAM home calibration above.
 
 This is an alignment to Ora’s released simulation reference. Actual camera mounts,
 lenses and calibration would need separate measurements.
