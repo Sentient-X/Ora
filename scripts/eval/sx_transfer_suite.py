@@ -172,15 +172,22 @@ def main():
     parser.add_argument("--adapter", type=Path, help="Shared contact response NPZ")
     parser.add_argument("--unseen", action="store_true", help="Use the held-out fixture suite")
     parser.add_argument("--replay", action="store_true")
+    parser.add_argument(
+        "--observe-chunks", type=int, help="Continue fixture trials after scoring at the original deadline"
+    )
     args = parser.parse_args()
     if args.adapter and args.depth_alignment:
         parser.error("learned projection already uses depth")
+    if args.observe_chunks is not None and (not args.unseen or args.observe_chunks < 50):
+        parser.error("extended observation requires --unseen and at least 50 chunks")
     root = args.directory
     root.mkdir(exist_ok=True, parents=True)
     if args.unseen:
         from scripts.eval import sx_unseen
 
         trials = sx_unseen.trials(args.seed)
+        if args.observe_chunks is not None:
+            trials = [dict(t, deadline=t["chunks"]) | {"chunks": args.observe_chunks} for t in trials]
         score_trial = sx_unseen.evaluate
     else:
         trials = [case(args.seed + i, *spec) for i, spec in enumerate(CASES)]
@@ -244,6 +251,13 @@ def main():
             ):
                 raise ValueError("wrong depth alignment setting")
             score = score_trial(trial, report)
+            if "deadline" in trial:
+                original = dict(trial, chunks=trial["deadline"])
+                first = audit(log, scene, CHECKPOINT, adapter=args.adapter, prefix=trial["deadline"])
+                main_score = score_trial(original, first)
+                main_score["extended"] = score
+                main_score["deadline"] = trial["deadline"]
+                score = main_score
             results.append(score)
             stem.with_suffix(".trace.json").write_text(json.dumps(report["trace"], allow_nan=False))
             (root / "results.json").write_text(json.dumps(results, indent=2, allow_nan=False))

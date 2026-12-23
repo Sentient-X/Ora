@@ -431,10 +431,15 @@ class Station:
                 self.renderer.disable_depth_rendering()
             cam = self.data.cam("top")
             patches = surfaces(
-                depth, cam, self.model.cam_fovy[cam.id], TABLE_Z, measure_width=self.response is not None
+                depth,
+                cam,
+                self.model.cam_fovy[cam.id],
+                TABLE_Z,
+                measure_width=self.response is not None,
+                obstacles=self.response is not None,
             )
             self.clearance = (
-                ContactProjection(TABLE_Z, patches, self.response)
+                ContactProjection(TABLE_Z, patches[0], self.response, patches[1])
                 if self.response is not None
                 else Clearance(TABLE_Z, patches)
             )

@@ -161,7 +161,9 @@ def _check(key, row, measured):
         raise ValueError(f"replay mismatch for {key}")
 
 
-def audit(log: Path, scene: Path, checkpoint: str | None = None, *, adapter: Path | None = None) -> dict:
+def audit(
+    log: Path, scene: Path, checkpoint: str | None = None, *, adapter: Path | None = None, prefix: int | None = None
+) -> dict:
     """Validate identity, chunk sequence and measured motion. An interrupted log has no score."""
     header, *rows, footer = map(json.loads, log.read_text().splitlines())
     if header["scene_xml_sha256"] != hashlib.sha256(scene.read_bytes()).hexdigest():
@@ -190,6 +192,12 @@ def audit(log: Path, scene: Path, checkpoint: str | None = None, *, adapter: Pat
         or (not rows and footer["termination"] == "chunk_budget")
     ):
         raise ValueError("chunk count mismatch")
+    if prefix is not None:
+        if prefix <= 0:
+            raise ValueError("invalid prefix")
+        if len(rows) > prefix:
+            rows = rows[:prefix]
+            footer = dict(chunks=prefix, termination="chunk_budget")
     alignment = header.get("depth_alignment", False)
     if type(alignment) is not bool:
         raise ValueError("invalid depth alignment flag")

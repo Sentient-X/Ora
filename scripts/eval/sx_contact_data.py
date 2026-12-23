@@ -17,6 +17,22 @@ from scripts.eval.sx_audit import _FINGERS
 GAUGES = ((32, 44), (38, 66), (44, 54), (50, 70), (54, 46), (36, 56), (46, 62))
 
 
+def release_radius(sim, side, jaw, width, height):
+    """Maximum horizontal distance from the release axis to any stock vertex."""
+    d = sim.data
+    origin = d.site(side).xpos[:2].copy()
+    stock = d.body("scene/gauge")
+    vertices = np.indices((2, 2, 2)).reshape(3, -1).T * 2 - 1
+    vertices = vertices * np.array([width, width, height]) / 2
+    peak = 0.0
+    d.ctrl[jaw] = sim.layout.opened[jaw]
+    for _ in range(18):
+        mj.mj_step(sim.model, d, nstep=10)
+        points = vertices @ stock.xmat.reshape(3, 3)[:2].T + stock.xpos[:2]
+        peak = max(peak, float(np.max(np.linalg.norm(points - origin, axis=1))))
+    return peak
+
+
 def probe(sim, rng, side, width, height):
     """A single blind squeeze, followed by a short upward load. No Ora data."""
     model, data, layout = sim.model, sim.data, sim.layout
@@ -85,12 +101,15 @@ def probe(sim, rng, side, width, height):
         touched |= bool(contacts)
         if tick >= 28 and fingers <= contacts and block.xpos[2] - center[2] > 0.05:
             held += 1
-    return features, [float(held == 8 and not strike), float(touched), float(strike)]
+    retained = held == 8 and not strike
+    radius = release_radius(sim, side, jaw, width, height) if retained else 0.0
+    return features, [float(retained), float(touched), float(strike)], radius
 
 
 def collect(path, variant, count, seed):
     rng = np.random.default_rng(seed)
     samples = []
+    radii = []
     with TemporaryDirectory() as tmp:
         scene = Path(tmp) / "stock.xml"
         for group, (w, h) in enumerate(GAUGES):
@@ -107,6 +126,7 @@ def collect(path, variant, count, seed):
                     if row is None:
                         continue
                     samples.append([group, n % 2, *row[0], *row[1]])
+                    radii.append(row[2])
                     n += 1
                     if n == count:
                         break
@@ -119,7 +139,12 @@ def collect(path, variant, count, seed):
                 sim.close()
     with path.open("xb") as stream:
         np.savez(
-            stream, probe=np.array(samples, dtype=np.float32), seed=seed, variant=variant, embodiment=str(sim.robot.id)
+            stream,
+            radius=np.asarray(radii, dtype=np.float32),
+            probe=np.array(samples, dtype=np.float32),
+            seed=seed,
+            variant=variant,
+            embodiment=str(sim.robot.id),
         )
 
 

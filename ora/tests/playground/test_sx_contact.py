@@ -17,7 +17,7 @@ from ora.playground.stations.sx_sim import WORKSPACE, Station
 from scripts.eval.sx_audit import audit
 
 pytestmark = pytest.mark.cpu
-WEIGHTS = Path(__file__).resolve().parents[3] / "envs/sx-sim/contact-v1.npz"
+WEIGHTS = Path(__file__).resolve().parents[3] / "envs/sx-sim/contact-v2.npz"
 
 
 def test_calibration_binding_and_pose():
@@ -62,41 +62,6 @@ def test_projection_has_no_free_space_effect():
     assert control.project(0, ref, request, down, near)[2] == 0
 
 
-def test_learned_replay_refuses_missing_weights(tmp_path):
-    scene = tmp_path / "scene.xml"
-    scene.write_text(
-        '<mujoco><worldbody><body name="item" pos=".43 .31 .78"><freejoint/>'
-        '<geom type="box" size=".02 .02 .03" mass=".05"/></body></worldbody></mujoco>'
-    )
-    sim = Station(next(iter(MOUNTS)), 17, WORKSPACE, scene=scene, adapter=WEIGHTS)
-    try:
-        header = dict(
-            variant=sim.variant,
-            seed=17,
-            prompt="Move",
-            server="ora",
-            checkpoint="a" * 64,
-            embodiment_id=str(sim.robot.id),
-            scene_xml_sha256=hashlib.sha256(scene.read_bytes()).hexdigest(),
-            adapter_sha256=sim.response.digest,
-            depth_alignment=True,
-        )
-        anchor = sim.capture_state()
-        act = np.tile([0.0, 0, -0.01, 1, 0, 0, 0, 1, 0, 0] * 2, (5, 1))
-        metrics = sim.execute(act, anchor, lambda: None)
-        row = dict(chunk=0, anchor=anchor.tolist(), actions=act.tolist(), state=sim.state().tolist(), metrics=metrics)
-        assert len(sim.clearance.solutions) > 0
-        f = tmp_path / "run.jsonl"
-        f.write_text("\n".join(map(json.dumps, [header, row, dict(chunks=1, termination="chunk_budget")])))
-        with pytest.raises(ValueError, match="adapter"):
-            audit(f, scene)
-        with pytest.raises(ValueError, match="adapter"):
-            audit(f, scene, adapter=scene)
-        assert audit(f, scene, adapter=WEIGHTS)["summary"]["adapter_sha256"] == header["adapter_sha256"]
-    finally:
-        sim.close()
-
-
 @pytest.mark.parametrize("variant", MOUNTS)
 def test_partial_grip_needs_sustained_overlap_and_releases(variant):
     model = Response(WEIGHTS, variant, resolve(variant).id)
@@ -112,3 +77,76 @@ def test_partial_grip_needs_sustained_overlap_and_releases(variant):
     assert control._pressure(0, None, at, 1.0) == 1.0
     assert control._pressure(0, None, at, 0.4) == 0.4
     assert control._pressure(0, None, at, 0.0) == 0.0
+
+
+@pytest.mark.parametrize("variant", MOUNTS)
+def test_swept_radius_reduces_risk_near_a_step(variant):
+    model = Response(WEIGHTS, variant, resolve(variant).id)
+    edge = np.column_stack((np.zeros(51), np.linspace(-0.2, 0.2, 51)))
+    controller = ContactProjection(0.75, np.array([[0.4, 0.3, 0.81, 0.044]]), model, edge)
+    radius = model.margin(0.044, 0.060)
+    assert 0.03 < radius <= 0.09
+    for sign in (-1, 1):
+        x = np.array([sign * 0.02, 0.0, 0.79])
+        d = controller._repel(x, radius)
+        assert d[0] * sign > 0 and abs(d[1]) < 0.005
+        assert np.linalg.norm(d) <= 0.045
+        assert not controller._repel(x, 0).any()
+        assert not controller._repel(x + [0.2, 0, 0], radius).any()
+        # An unladen hand over a step stays on the original trajectory.
+        ref, row = np.zeros(10), np.zeros(10)
+        row[2] = -0.008
+        np.testing.assert_allclose(controller.project(0, ref, row, np.diag([1.0, -1.0, -1.0]), x)[0], x)
+
+
+def test_deadline_replay_keeps_the_earlier_state(tmp_path):
+    scene = tmp_path / "test.xml"
+    scene.write_text(
+        '<mujoco><worldbody><body name="item" pos=".44 .3 .78"><freejoint/>'
+        '<geom type="box" size=".02 .02 .03" mass=".05"/></body></worldbody></mujoco>'
+    )
+    sim = Station(next(iter(MOUNTS)), 7, WORKSPACE, scene=scene, adapter=WEIGHTS)
+    try:
+        header = dict(
+            variant=sim.variant,
+            seed=7,
+            prompt="Move",
+            server="ora",
+            checkpoint="a" * 64,
+            embodiment_id=str(sim.robot.id),
+            scene_xml_sha256=hashlib.sha256(scene.read_bytes()).hexdigest(),
+            adapter_sha256=sim.response.digest,
+            depth_alignment=True,
+        )
+        act = np.tile([0.0, 0, -0.01, 1, 0, 0, 0, 1, 0, 0] * 2, (5, 1))
+        anchor = sim.capture_state()
+        rows = []
+        for step in range(2):
+            metrics = sim.execute(act, anchor, lambda: None, on_start=sim.capture_state)
+            rows.append(
+                dict(
+                    chunk=step,
+                    anchor=anchor.tolist(),
+                    actions=act.tolist(),
+                    state=sim.state().tolist(),
+                    metrics=metrics,
+                )
+            )
+            anchor = sim.anchor.copy()
+        log = tmp_path / "trial.jsonl"
+        log.write_text("\n".join(map(json.dumps, [header, *rows, dict(chunks=2, termination="chunk_budget")])))
+        assert len(sim.clearance.solutions) > 0
+        with pytest.raises(ValueError, match="adapter"):
+            audit(log, scene)
+        with pytest.raises(ValueError, match="adapter"):
+            audit(log, scene, adapter=scene)
+        entire = audit(log, scene, adapter=WEIGHTS)
+        assert entire["summary"]["adapter_sha256"] == header["adapter_sha256"]
+        early = audit(log, scene, adapter=WEIGHTS, prefix=1)
+        assert early["trace"] == entire["trace"][:6]
+        assert early["summary"]["chunks"] == 1
+        assert entire["summary"]["chunks"] == 2
+        with pytest.raises(ValueError, match="invalid prefix"):
+            audit(log, scene, adapter=WEIGHTS, prefix=0)
+    finally:
+        sim.close()

@@ -4,7 +4,7 @@ import cv2
 import numpy as np
 
 
-def surfaces(depth, camera, fovy, floor, *, measure_width=False):
+def surfaces(depth, camera, fovy, floor, *, measure_width=False, obstacles=False):
     """Backproject the overhead range image. Keep isolated compact surfaces above the support plane."""
     h, w = depth.shape
     f = h / (2 * np.tan(np.deg2rad(fovy) / 2))
@@ -14,6 +14,7 @@ def surfaces(depth, camera, fovy, floor, *, measure_width=False):
     height = xyz[..., 2] - floor
     n, labels, stats, _ = cv2.connectedComponentsWithStats(np.uint8((height > 0.008) & (height < 0.13)))
     result = []
+    edges = labels > 0 if obstacles else None
     for i in range(1, n):
         if stats[i, cv2.CC_STAT_AREA] < 35:
             continue
@@ -22,12 +23,15 @@ def surfaces(depth, camera, fovy, floor, *, measure_width=False):
         extent = large - small
         if min(extent[:2]) < 0.012 or max(extent[:2]) > 0.12 or large[2] > floor + 0.125:
             continue
+        if obstacles:
+            edges[labels == i] = False
         patch = [*((small[:2] + large[:2]) / 2), large[2]]
         if measure_width:
             _, dims, _ = cv2.minAreaRect(np.ascontiguousarray(cloud[:, :2], dtype=np.float32))
             patch.append(min(dims))
         result.append(patch)
-    return np.array(result).reshape(-1, 4 if measure_width else 3)
+    patches = np.array(result).reshape(-1, 4 if measure_width else 3)
+    return (patches, xyz[edges, :2]) if obstacles else patches
 
 
 class Clearance:

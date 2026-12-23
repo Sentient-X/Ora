@@ -5,6 +5,7 @@ import io
 from pathlib import Path
 
 import numpy as np
+from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 
 from ora.playground.stations.sx_clearance import Clearance
@@ -17,7 +18,8 @@ class Response:
         raw = path.read_bytes()
         self.digest = hashlib.sha256(raw).hexdigest()
         with np.load(io.BytesIO(raw), allow_pickle=False) as archive:
-            if archive["version"].item() != 1 or len(set(archive["variants"])) != 3:
+            version = archive["version"].item()
+            if version not in (1, 2) or len(set(archive["variants"])) != 3:
                 raise ValueError("unknown contact calibration")
             i = archive["variants"].tolist().index(variant)
             if str(archive["identities"][i]) != str(identity):
@@ -30,6 +32,7 @@ class Response:
                     raise ValueError(f"invalid calibration parameter {key}")
                 return a.astype(np.float64)
 
+            self.footprint = read("footprint", (6,)) if version == 2 else None
             self.mean = read("mean", (11,))
             self.scale = read("scale", (11,))
             if np.any(self.scale <= 0):
@@ -38,6 +41,15 @@ class Response:
                 (read(f"{k}.weight", (n, m)).T, read(f"{k}.bias", (n,)))
                 for k, m, n in ((0, 11, 64), (2, 64, 48), (4, 48, 3))
             ]
+
+    def margin(self, width, height):
+        """Calibrated radial reach of released stock, relative to the grasp axis."""
+        if self.footprint is None:
+            return 0.0
+        features = np.r_[np.clip(width, 0.032, 0.054), np.clip(height, 0.044, 0.070), self.code]
+        indices = [3, 4, 8, 9, 10]
+        x = (features - self.mean[indices]) / self.scale[indices]
+        return float(np.clip(np.r_[x, 1] @ self.footprint, 0, 0.09))
 
     def predict(self, x):
         body = np.broadcast_to(self.code, (len(x), 3))
@@ -97,20 +109,37 @@ def limit(v, max_step):
     return v * min(1, max_step / max(np.linalg.norm(v), 1e-10))
 
 
+_GRID = np.arange(-9, 10) * 0.005
+_STEPS = np.stack(np.meshgrid(_GRID, _GRID), axis=-1).reshape(-1, 2)
+_STEPS = _STEPS[np.linalg.norm(_STEPS, axis=1) <= 0.045]
+
+
 class ContactProjection(Clearance):
     """One local residual per hand. Nothing here selects an instruction, hand or destination."""
 
-    def __init__(self, floor, patches, response):
+    def __init__(self, floor, patches, response, edges=None):
         super().__init__(floor, patches[:, :3])
         self.solutions = [response.optimum(width, z - floor) for _, _, z, width in patches]
         self.turn = np.zeros((2, 3))
         self.engagements = 0
         self.peak_angle = 0.0
         self.peak_grip = 0.0
+        self.edges = cKDTree(edges) if edges is not None and len(edges) else None
+        self.margins = [response.margin(width, z - floor) for _, _, z, width in patches]
+        self.margin = np.zeros(2)
         self.dwell = np.zeros(2, dtype=int)
         self.overlap = np.zeros(2)
         self.squeeze = np.zeros(2)
         self.previous = np.zeros(2)
+
+    def _repel(self, xyz, radius):
+        """Nearest low-displacement correction that clears raised surfaces."""
+        if self.edges is None or not radius or self.edges.query(xyz[:2])[0] >= radius:
+            return np.zeros(2)
+        candidates = _STEPS + xyz[:2]
+        distance = self.edges.query(candidates)[0]
+        cost = np.maximum(radius - distance, 0) + 0.38 * np.linalg.norm(_STEPS, axis=1)
+        return _STEPS[cost.argmin()]
 
     def _pressure(self, i, patch, position, command):
         # Partial close commands can leave a gap wider than the stock.
@@ -154,6 +183,7 @@ class ContactProjection(Clearance):
             ):
                 self.active[i] = k
                 self.engagements += 1
+                self.margin[i] = self.margins[k]
             if self.active[i] is not None:
                 k = self.active[i]
                 patch = self.patches[k]
@@ -178,6 +208,12 @@ class ContactProjection(Clearance):
                         grip += gain * max(0, squeeze - 0.65) * min((grip - 0.32) / 0.33, (1 - grip) / 0.35)
                     if row[9] > 0.72:
                         self.active[i] = None
+        # The fingers have closed partway and Ora is lowering the load.
+        # Use only the noncompact depth points, never the scoring geometry.
+        if self.active[i] is None and 0.32 < ref[9] < 0.88 and grip > 0.32 and row[2] < -0.001:
+            low = np.clip((self.floor + 0.153 - xyz[2]) / 0.052, 0, 1)
+            if low:
+                offset[:2] = low * self._repel(xyz, self.margin[i])
         self.offset[i] += limit(offset - self.offset[i], 0.008)
         self.turn[i] += limit(angle - self.turn[i], 0.055)
         orient = Rotation.from_rotvec(self.turn[i]).as_matrix() @ rotation
