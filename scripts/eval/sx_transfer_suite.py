@@ -166,6 +166,9 @@ def main():
     parser.add_argument("directory", type=Path)
     parser.add_argument("--seed", type=int, required=True, help="first of eight consecutive scene and policy seeds")
     parser.add_argument("--model", default="ws://127.0.0.1:18379")
+    parser.add_argument(
+        "--depth-alignment", action="store_true", help="Assist approaches using the initial overhead depth image"
+    )
     parser.add_argument("--replay", action="store_true")
     args = parser.parse_args()
     root = args.directory
@@ -181,6 +184,7 @@ def main():
     ]
     manifest = dict(
         checkpoint=CHECKPOINT,
+        depth_alignment=args.depth_alignment,
         files={p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in modules},
         variants=list(MOUNTS),
         trials=trials,
@@ -194,7 +198,7 @@ def main():
             stem = root / f"{trial['seed']}-{variant}"
             log = stem.with_suffix(".jsonl")
             if not log.exists() and not args.replay:
-                sim = Station(variant, trial["seed"], WORKSPACE, scene=scene)
+                sim = Station(variant, trial["seed"], WORKSPACE, scene=scene, depth_alignment=args.depth_alignment)
                 try:
                     config = SimpleNamespace(
                         prompt=trial["prompt"],
@@ -211,6 +215,8 @@ def main():
             report = audit(log, scene, CHECKPOINT)
             if report["summary"]["variant"] != variant:
                 raise ValueError("wrong robot")
+            if report["summary"]["depth_alignment"] != args.depth_alignment:
+                raise ValueError("wrong depth alignment setting")
             score = evaluate(trial, report)
             results.append(score)
             stem.with_suffix(".trace.json").write_text(json.dumps(report["trace"], allow_nan=False))

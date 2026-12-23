@@ -17,7 +17,7 @@ pytestmark = pytest.mark.cpu
 
 @pytest.fixture(scope="module", params=MOUNTS)
 def cell(request):
-    sim = Station(request.param, 56, WORKSPACE)
+    sim = Station(request.param, 56, WORKSPACE, depth_alignment=True)
     try:
         yield sim
     finally:
@@ -94,6 +94,8 @@ def test_new_scene_requires_no_controller_change(cell):
         np.testing.assert_allclose(other.data.ctrl, cell.data.ctrl, atol=1e-7)
         np.testing.assert_allclose(other.state(), cell.state(), atol=1e-6)
         assert not other.metrics()["table_hit"]
+        assert other.clearance.patches.shape == (0, 3)
+        assert other.clearance.peak == 0
         assert other.data.body("scene/cylinder").xpos[2] == pytest.approx(0.79, abs=0.001)
     finally:
         other.close()
@@ -189,3 +191,30 @@ def test_reference_views_are_observations_only(cell):
     assert cell.reference.top_fallbacks == 1
     cell.reset(54)
     assert cell.reference.top_fallbacks == 0
+
+
+def test_workspace_limits_joint_changes_across_chunks(cell):
+    from ora.playground.stations.sx_body import MAX_ARM_STEP
+
+    cell.reset(57)
+    # Exercise a jump to a distant pose, then reverse the request. The first
+    # row of the second chunk must use the last command even with servo lag.
+    raw = np.tile([0.0, 0, 0, 1, 0, 0, 0, 1, 0, 0] * 2, (5, 1))
+    arms = np.concatenate(cell.layout.arms)
+    prior = cell.data.ctrl.copy()
+    measured = cell.data.qpos[cell.layout.qpos].copy()
+    initial = measured.copy()
+    state = cell.capture_state()
+    peak = 0
+    for step in (0.30, -0.30):
+        raw[:, [0, 10]] = step
+        knots, _ = cell.transfer.targets(raw, state, measured, previous=prior)
+        for cmd, _ in knots:
+            change = np.max(np.abs(cmd[arms] - prior[arms]))
+            peak = max(peak, change)
+            assert change <= MAX_ARM_STEP + 1e-9
+            assert np.all(cmd[arms] >= cell.layout.lo[arms]) and np.all(cmd[arms] <= cell.layout.hi[arms])
+            prior = cmd
+    assert peak == pytest.approx(MAX_ARM_STEP)
+    np.testing.assert_array_equal(measured, initial)
+    np.testing.assert_array_equal(cell.data.ctrl, initial)

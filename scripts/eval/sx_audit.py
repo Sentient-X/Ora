@@ -21,8 +21,8 @@ _FINGERS = {
 class _Replay(Station):
     """Track actual body contacts at every physics step without a global MuJoCo callback."""
 
-    def __init__(self, variant, seed, scene):
-        super().__init__(variant, seed, WORKSPACE, scene=scene)
+    def __init__(self, variant, seed, scene, *, depth_alignment=False):
+        super().__init__(variant, seed, WORKSPACE, scene=scene, depth_alignment=depth_alignment)
         m, d = self.model, self.data
         self.item = d.body("scene/item")
         joint = m.body_jntadr[self.item.id]
@@ -190,7 +190,10 @@ def audit(log: Path, scene: Path, checkpoint: str | None = None) -> dict:
         or (not rows and footer["termination"] == "chunk_budget")
     ):
         raise ValueError("chunk count mismatch")
-    sim = _Replay(header["variant"], header["seed"], scene)
+    alignment = header.get("depth_alignment", False)
+    if type(alignment) is not bool:
+        raise ValueError("invalid depth alignment flag")
+    sim = _Replay(header["variant"], header["seed"], scene, depth_alignment=alignment)
     try:
         if header["embodiment_id"] != str(sim.robot.id):
             raise ValueError("embodiment mismatch")

@@ -17,6 +17,9 @@ PIPER = "bimanual-piper"
 STATIC = "sentient-static-upper-body"
 B601 = "bimanual-b601-dm"
 YAM_SPAN_M = 0.095
+# Per 30 Hz goal in the simulated workspace. This is a continuity constraint
+# on the IK commands, not a velocity rating or a limit on measured motion.
+MAX_ARM_STEP = 0.125
 
 
 @dataclass(frozen=True)
@@ -177,7 +180,7 @@ class Transfer:
             goal,
         )
 
-    def targets(self, actions, anchor, measured, clearance=None):
+    def targets(self, actions, anchor, measured, clearance=None, *, previous=None):
         chunk = np.asarray(actions, dtype=np.float64)
         if chunk.shape != (5, 20) or not np.isfinite(chunk).all():
             raise ValueError("expected five finite 20D Ora actions")
@@ -202,10 +205,20 @@ class Transfer:
                 goals.append(goal.to_pose())
                 result = self._solve(i, goals[-1])
                 residuals.append(result)
-                target[self.layout.arms[i]] = result.q
+                arm = self.layout.arms[i]
+                target[arm] = result.q
+                if previous is not None:
+                    # Limit a branch jump as one vector. Clipping joints
+                    # separately can drive the hand into the support plane.
+                    joint_step = result.q - previous[arm]
+                    peak = np.max(np.abs(joint_step))
+                    if peak > MAX_ARM_STEP:
+                        target[arm] = previous[arm] + joint_step * (MAX_ARM_STEP / peak)
                 jaw = self.layout.jaws[i]
                 target[jaw] = self.layout.fingers(jaw, delta[9])
             self.plan.qpos[self.layout.qpos] = target
+            if previous is not None:
+                previous = target
             knots.append((target.ravel(), goals))
         return knots, residuals
 

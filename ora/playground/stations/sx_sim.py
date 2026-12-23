@@ -208,10 +208,13 @@ def _scene(robot, tree: Kinematics, mount: Mount, workspace: bool, scene: Path |
 
 
 class Station:
-    def __init__(self, variant: str, seed: int, task: str = TASK, *, scene: Path | None = None):
+    def __init__(
+        self, variant: str, seed: int, task: str = TASK, *, scene: Path | None = None, depth_alignment: bool = False
+    ):
         self.pick = task == sx_pick.TASK
         self.workspace = task == WORKSPACE
         self.scene = scene
+        self.depth_alignment = depth_alignment
         if scene is not None and not self.workspace:
             raise ValueError("custom scenes require sx_workspace")
         if self.pick and variant != B601:
@@ -266,7 +269,7 @@ class Station:
         if task not in (None, *self.tasks) or variant not in (None, self.variant):
             raise ValueError(f"this station runs {self.tasks} on {self.variant}")
         self.task = self.task if task is None else task
-        self.clearance = None
+        self.clearance = Clearance(TABLE_Z, np.empty((0, 3))) if self.workspace and not self.depth_alignment else None
         if self.reference is not None:
             self.reference.reset()
         self.seed = self.seed if seed is None else seed
@@ -408,7 +411,13 @@ class Station:
                 self.renderer.disable_depth_rendering()
             cam = self.data.cam("top")
             self.clearance = Clearance(TABLE_Z, surfaces(depth, cam, self.model.cam_fovy[cam.id], TABLE_Z))
-        knots, solves = self.transfer.targets(actions, self.anchor, self.data.qpos[self.layout.qpos], self.clearance)
+        knots, solves = self.transfer.targets(
+            actions,
+            self.anchor,
+            self.data.qpos[self.layout.qpos],
+            self.clearance,
+            previous=self.data.ctrl if self.workspace else None,
+        )
         self.ik_error_m = max(self.ik_error_m, max(r.position_error for r in solves))
         self.ik_error_rad = max(self.ik_error_rad, max(r.orientation_error for r in solves))
         self.anchor = None

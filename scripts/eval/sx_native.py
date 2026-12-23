@@ -28,6 +28,7 @@ async def run(args, station, log):
                 dict(
                     variant=station.variant,
                     wrists="yam",
+                    depth_alignment=station.depth_alignment,
                     overhead="yam_with_native_fallback",
                     embodiment_id=str(station.robot.id),
                     seed=args.seed,
@@ -86,6 +87,11 @@ def main():
     parser.add_argument("--prompt", required=True)
     parser.add_argument("--model", default="ws://127.0.0.1:18379")
     parser.add_argument("--scene", type=Path, help="Passive object MJCF in world metres, table at z=0.75")
+    parser.add_argument(
+        "--depth-alignment",
+        action="store_true",
+        help="Use initial overhead depth to center open approaches to compact stationary objects",
+    )
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--chunks", type=int, default=30)
     parser.add_argument("--chat", help="Optional instruction or question after the first chunk")
@@ -93,7 +99,7 @@ def main():
     args = parser.parse_args()
     if args.chunks < 1 or (args.chat and args.chunks < 2) or not args.prompt.strip():
         parser.error("supply a prompt and at least one chunk, or two with --chat")
-    station = Station(args.variant, args.seed, WORKSPACE, scene=args.scene)
+    station = Station(args.variant, args.seed, WORKSPACE, scene=args.scene, depth_alignment=args.depth_alignment)
     try:
         with args.output.open("x") as log:
             asyncio.run(run(args, station, log))
