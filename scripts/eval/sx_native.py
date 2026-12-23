@@ -28,6 +28,7 @@ async def run(args, station, log):
                 dict(
                     variant=station.variant,
                     wrists="yam",
+                    overhead="yam_with_native_fallback",
                     embodiment_id=str(station.robot.id),
                     seed=args.seed,
                     scene_xml_sha256=hashlib.sha256(args.scene.read_bytes()).hexdigest() if args.scene else None,
@@ -68,6 +69,7 @@ async def run(args, station, log):
                         actions=turn.actions.tolist(),
                         state=station.state().tolist(),
                         text_turns=len(turn.reasoning),
+                        overhead_fallbacks=station.reference.top_fallbacks,
                         metrics=metrics,
                     )
                 ),

@@ -19,7 +19,7 @@ from sx_geometry.frames import FLU, RDF, RUB, Frame, Transform, recorded
 from ora.playground.stations import sx_pick
 from ora.playground.stations.sx_body import B601, MOUNTS, SIDES, STATIC, Layout, Mount, Transfer, resolve
 from ora.playground.stations.sx_clearance import Clearance, surfaces
-from ora.playground.stations.sx_wrist import Wrist
+from ora.playground.stations.sx_wrist import ReferenceViews
 from serving.sglang.omni_yam.kinematics import STATION_MJCF, package_root
 
 # Simulator starting configurations, radians. Mirror the pan for the right arm.
@@ -240,7 +240,7 @@ class Station:
         self.model = m = _scene(self.robot, self.tree, mount, self.pick or self.workspace, self.scene)
         self.data = mj.MjData(m)
         self.renderer = None
-        self.wrist = None
+        self.reference = None
         self.timing = {}
         self.layout = Layout(self.robot, m, mount)
         self.transfer = Transfer(m, self.layout)
@@ -267,6 +267,8 @@ class Station:
             raise ValueError(f"this station runs {self.tasks} on {self.variant}")
         self.task = self.task if task is None else task
         self.clearance = None
+        if self.reference is not None:
+            self.reference.reset()
         self.seed = self.seed if seed is None else seed
         rng = np.random.default_rng(self.seed)
         mj.mj_resetData(self.model, self.data)
@@ -324,14 +326,13 @@ class Station:
     def views(self, *, canonical=False) -> list[np.ndarray]:
         if self.renderer is None:
             self.renderer = mj.Renderer(self.model, height=SHAPE[0], width=SHAPE[1])
+        if canonical:
+            if self.reference is None:
+                self.reference = ReferenceViews(SHAPE, self.model, self.layout)
+            top = self.reference.top(self.renderer, self.data, self.state())
+            return [top, *[self.reference.wrist(self.renderer, self.data, i) for i in range(2)]]
         images = []
         for camera in ("top", *SIDES):
-            if canonical and camera in SIDES:
-                if self.wrist is None:
-                    self.wrist = Wrist(SHAPE, self.model, self.layout)
-                i = SIDES.index(camera)
-                images.append(self.wrist.image(self.renderer, self.data, i, self.state()[10 * i + 9]))
-                continue
             self.renderer.update_scene(self.data, camera=camera)
             images.append(self.renderer.render())
         return images
@@ -444,9 +445,9 @@ class Station:
         return self.metrics()
 
     def close(self) -> None:
-        if self.wrist is not None:
-            self.wrist.close()
-            self.wrist = None
+        if self.reference is not None:
+            self.reference.close()
+            self.reference = None
         if self.renderer is not None:
             self.renderer.close()
             self.renderer = None

@@ -14,21 +14,37 @@ from scripts.eval.sx_audit import audit
 from scripts.eval.sx_native import run
 
 CHECKPOINT = "0e2b03e6a19cdfa0ba7eb0df8831ab181622934b37a345f7688bdf3a9bad6884"
-# Both sides for each instruction. Each object appears twice in different roles.
+# Two sides per core instruction and two new physical outcomes on distinct props.
 CASES = (
-    ("touch", "can", "right"),
-    ("lift", "prism", "left"),
-    ("carry", "carton", "right"),
-    ("touch", "carton", "left"),
-    ("lift", "can", "right"),
-    ("carry", "prism", "left"),
+    ("touch", "reel", "right"),
+    ("lift", "bottle", "left"),
+    ("carry", "block", "right"),
+    ("touch", "block", "left"),
+    ("lift", "reel", "right"),
+    ("carry", "bottle", "left"),
+    ("hover", "drum", "right"),
+    ("place", "packet", "left"),
 )
 PROMPTS = {
-    "touch": ("Gently touch the {color} object with your {side} fingertips without moving it.", 18),
-    "lift": ("Lift the {color} object with your {side} gripper. Keep holding it in the air. Do not let go.", 26),
-    "carry": ("Pick up the {color} object with your {side} hand and move it directly above the green circle.", 34),
+    "hover": ("Hold your {side} gripper about ten centimeters above the {color} object without touching it.", 18),
+    "place": (
+        "Pick up the {color} object with your {side} hand and set it on the green circle. Release and lift away.",
+        46,
+    ),
+    "touch": (
+        "Use the {side} gripper to gently touch the {color} object by closing around it. Leave it on the table.",
+        18,
+    ),
+    "lift": ("Pick up the {color} object with your {side} hand and hold it up in the air. Do not release it.", 26),
+    "carry": ("With your {side} gripper, lift the {color} object and carry it over the green circle.", 34),
 }
-COLORS = {"carton": ("red", ".94 .04 .03"), "prism": ("blue", ".03 .22 .96"), "can": ("orange", ".99 .3 .01")}
+COLORS = {
+    "drum": ("orange", ".98 .3 .01"),
+    "packet": ("pink", ".98 .16 .48"),
+    "block": ("blue", ".04 .16 .96"),
+    "bottle": ("red", ".96 .08 .045"),
+    "reel": ("purple", ".61 .05 .94"),
+}
 
 
 def case(seed, task, shape, side):
@@ -40,30 +56,43 @@ def case(seed, task, shape, side):
     yaw = rng.uniform(-0.35, 0.35)
     color, rgb = COLORS[shape]
     asset = ""
-    if shape == "carton":
+    if shape == "block":
+        # Rounded prismatic bar, extruded from a rectangle with four bevels.
+        u, v = 1.1 * r, 0.95 * r
+        corners = [(i * a, j * b) for i in (-1, 1) for j in (-1, 1) for a, b in ((u, v - 0.006), (u - 0.006, v))]
+        verts = " ".join(f"{a} {b} {h}" for a, b in corners for h in (-z, z))
+        asset = f'<asset><mesh name="bevel" vertex="{verts}"/></asset>'
+        parts = [("mesh", "", 0, 1)]
+    elif shape == "reel":
         parts = [
-            ("box", f"{r} {r} {z - 0.003}", -0.003, 0.9),
-            ("box", f"{0.75 * r} {0.95 * r} .003", z - 0.003, 0.1),
+            ("cylinder", f"{r} {z - 0.005}", 0, 0.8),
+            ("box", f"{r + 0.002} {r + 0.002} .0025", z - 0.0025, 0.1),
+            ("box", f"{r + 0.002} {r + 0.002} .0025", -z + 0.0025, 0.1),
         ]
-    elif shape == "can":
+    elif shape == "bottle":
         parts = [
-            ("cylinder", f"{r} {z - 0.003}", -0.003, 0.9),
-            ("cylinder", f"{r + 0.0025} .003", z - 0.003, 0.1),
+            ("cylinder", f"{r} {z - 0.006}", -0.006, 0.88),
+            ("cylinder", f"{0.64 * r} .006", z - 0.006, 0.12),
+        ]
+    elif shape == "drum":
+        parts = [("cylinder", f"{r} {z}", 0, 0.85), ("cylinder", f"{r + 0.003} .005", 0, 0.15)]
+    elif shape == "packet":
+        parts = [
+            ("box", f"{r} {r * 0.85} {z - 0.002}", -0.002, 0.92),
+            ("box", f"{r * 1.2} {r * 0.85} .002", z - 0.002, 0.08),
         ]
     else:
-        verts = " ".join(f"{r * np.cos(a)} {r * np.sin(a)} {h}" for a in np.arange(6) * np.pi / 3 for h in (-z, z))
-        asset = f'<asset><mesh name="hexagon" vertex="{verts}"/></asset>'
-        parts = [("mesh", "", 0, 1)]
+        raise ValueError("unknown shape")
     mass = rng.uniform(0.04, 0.06)
     geoms = []
     for kind, size, offset, fraction in parts:
-        field = f'size="{size}"' if size else 'mesh="hexagon"'
+        field = f'size="{size}"' if size else 'mesh="bevel"'
         geoms.append(
             f'<geom type="{kind}" {field} pos="0 0 {offset}" rgba="{rgb} 1" mass="{mass * fraction}" condim="4" '
             'friction="1.2 .003 .0001" solref=".005 1" priority="1"/>'
         )
     goal = ""
-    if task == "carry":
+    if task in ("carry", "place"):
         goal = f'<site name="goal" type="cylinder" pos="{x + 0.04} {y - sign * 0.15} .7502" '
         goal += 'size=".065 .0002" rgba=".02 .82 .1 1"/>'
     xml = f"""<mujoco><compiler angle="radian"/>{asset}<worldbody>
@@ -82,6 +111,7 @@ def case(seed, task, shape, side):
         side=side,
         prompt=template.format(side=side, color=color),
         chunks=chunks,
+        surface_z=0.75 + 2 * z,
         xml=xml,
     )
 
@@ -95,7 +125,17 @@ def evaluate(trial, report):
         raise ValueError("incomplete horizon")
     touch = side in s["finger_touch"]
     raised = [t for t in trace if side in t["held"] and t["lift_m"] > 0.05 and not t["supported"]]
-    if trial["task"] == "touch":
+    if trial["task"] == "hover":
+        # Stay within 40 mm of the requested point for the last ten ticks.
+        goal = np.array([*trace[0]["item"][:2], trial["surface_z"] + 0.10])
+        passed = (
+            len(trace) > 10
+            and not any(t["touched"] for t in trace)
+            and all(np.linalg.norm(np.subtract(t[side], goal)) <= 0.04 for t in trace[-10:])
+        )
+    elif trial["task"] == "place":
+        passed = bool(raised) and s["placed"]
+    elif trial["task"] == "touch":
         passed = touch and s["motion_m"] <= 0.03
     elif trial["task"] == "lift":
         passed = s["end_hold_s"][side] >= 0.5 - 1e-8
@@ -124,7 +164,7 @@ def locked(path, content):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
-    parser.add_argument("--seed", type=int, required=True, help="first of six consecutive scene and policy seeds")
+    parser.add_argument("--seed", type=int, required=True, help="first of eight consecutive scene and policy seeds")
     parser.add_argument("--model", default="ws://127.0.0.1:18379")
     parser.add_argument("--replay", action="store_true")
     args = parser.parse_args()

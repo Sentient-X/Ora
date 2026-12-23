@@ -127,10 +127,22 @@ def test_local_assistance_needs_a_nearby_open_descent():
     req[2] = -0.01
     far = above + [0.2, 0, 0]
     np.testing.assert_array_equal(servo.adjust(0, ref, req, down, far), far)
-    adjusted = servo.adjust(0, ref, req, down, above)
+
+    def settle(rotation):
+        previous = servo.offset[0].copy()
+        for _ in range(6):
+            result = servo.adjust(0, ref, req, rotation, above)
+            assert np.linalg.norm(servo.offset[0] - previous) <= 0.00750001
+            previous = servo.offset[0].copy()
+        return result
+
+    adjusted = settle(down)
     np.testing.assert_allclose(adjusted, [0.48, 0.30, 0.794])
+    # A slight tilt across the 0.70 acquisition threshold must retain alignment.
+    tilted = Rotation.from_euler("x", 131, degrees=True).as_matrix()
+    np.testing.assert_allclose(settle(tilted), adjusted)
     req[9] = 0.95
-    np.testing.assert_array_equal(servo.adjust(0, ref, req, down, above), above)
+    np.testing.assert_allclose(settle(down), above)
     assert servo.adjust(1, ref, req, down, np.array([0.45, 0.3, 0.74]))[2] > 0.76
 
 
@@ -144,7 +156,7 @@ def test_depth_uses_measured_surface_without_goal_or_color(cell):
     assert cell.clearance.peak == 0
 
 
-def test_wrist_view_is_an_observation_only(cell):
+def test_reference_views_are_observations_only(cell):
     cell.reset(54)
     before = cell.views()
     mask = cell.model.geom_group.copy()
@@ -154,7 +166,13 @@ def test_wrist_view_is_an_observation_only(cell):
     np.testing.assert_array_equal(mask, cell.model.geom_group)
     np.testing.assert_array_equal(joints, cell.data.qpos)
     np.testing.assert_array_equal(control, cell.data.ctrl)
-    np.testing.assert_array_equal(before[0], projected[0])
+    assert not np.array_equal(before[0], projected[0])
+    assert cell.reference.top_fallbacks == 0
+    assert cell.table_id not in cell.reference.robot
+    for side in SIDES:
+        site = cell.reference.data.site(side + "_grasp_site")
+        np.testing.assert_allclose(site.xpos, cell.data.site(side).xpos, atol=1e-4)
+        np.testing.assert_allclose(site.xmat, cell.data.site(side).xmat, atol=3e-4)
     for raw, restored in zip(before, cell.views(), strict=True):
         np.testing.assert_array_equal(raw, restored)
     for i in (1, 2):
@@ -164,3 +182,10 @@ def test_wrist_view_is_an_observation_only(cell):
     cell.data.qpos[cell.layout.qpos[jaw]] = cell.layout.fingers(jaw, 0.85)
     mj.mj_forward(cell.model, cell.data)
     assert not np.array_equal(cell.views(canonical=True)[1], projected[1])
+
+    # An unreachable pose must never display a hand in the wrong place.
+    cell.data.site("left").xpos[0] += 2.0
+    np.testing.assert_array_equal(cell.views(canonical=True)[0], cell.views()[0])
+    assert cell.reference.top_fallbacks == 1
+    cell.reset(54)
+    assert cell.reference.top_fallbacks == 0

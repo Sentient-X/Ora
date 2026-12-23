@@ -166,32 +166,15 @@ class Transfer:
         return state.ravel()
 
     def _solve(self, i: int, goal):
-        m, d = self.model, self.plan
-        site = d.site(SIDES[i])
         arm = self.layout.arms[i]
-        indices = self.layout.qpos[arm]
-
-        def forward(q):
-            d.qpos[indices] = q
-            mj.mj_kinematics(m, d)
-            mj.mj_comPos(m, d)
-            return site.xpos.copy(), mat_to_quat(site.xmat.reshape(3, 3))
-
-        def jacobian(q):
-            jac = np.empty((6, m.nv))
-            mj.mj_jacSite(m, d, jac[:3], jac[3:], site.id)
-            return jac[:, self.layout.dofs[arm]]
-
-        return solve_ik(
-            forward,
-            jacobian,
+        return solve_site(
+            self.model,
+            self.plan,
+            SIDES[i],
+            self.layout.qpos[arm],
+            self.layout.dofs[arm],
+            (self.layout.lo[arm], self.layout.hi[arm]),
             goal,
-            d.qpos[indices],
-            joint_limits=(self.layout.lo[arm], self.layout.hi[arm]),
-            max_iters=16,
-            rot_weight=0.08,
-            step_clip=0.08,
-            damping=0.01,
         )
 
     def targets(self, actions, anchor, measured, clearance=None):
@@ -225,3 +208,31 @@ class Transfer:
             self.plan.qpos[self.layout.qpos] = target
             knots.append((target.ravel(), goals))
         return knots, residuals
+
+
+def solve_site(m, d, name, indices, dofs, limits, goal):
+    """Fit one grasp pose in the native controller or the visual reference model."""
+    site = d.site(name)
+
+    def forward(q):
+        d.qpos[indices] = q
+        mj.mj_kinematics(m, d)
+        mj.mj_comPos(m, d)
+        return site.xpos.copy(), mat_to_quat(site.xmat.reshape(3, 3))
+
+    def jacobian(q):
+        jac = np.empty((6, m.nv))
+        mj.mj_jacSite(m, d, jac[:3], jac[3:], site.id)
+        return jac[:, dofs]
+
+    return solve_ik(
+        forward,
+        jacobian,
+        goal,
+        d.qpos[indices],
+        joint_limits=limits,
+        max_iters=16,
+        rot_weight=0.08,
+        step_clip=0.08,
+        damping=0.01,
+    )
