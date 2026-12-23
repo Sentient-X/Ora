@@ -58,6 +58,8 @@ You can test Ora in simulation from the terminal. Start with one trial where the
 The [Sentient-X simulation guide](docs/sx-sim.md) runs the bimanual B601-DM and SO-101 with
 Ora's headless suite. The optional station reads a local SX registry and never opens hardware.
 It includes a scripted reach check and a BF16 policy path for a DGX Spark.
+For the B601-DM, [fit a static reach head](docs/sx-sim.md#adapt-ora-to-the-b601-dm-reach-task)
+on frozen Ora features and test it on standard and wider disk placements.
 
 ### Use the simulation playground
 

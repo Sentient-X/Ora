@@ -75,3 +75,40 @@ and verdict. Count contacts on each 30 Hz tick by checking active MuJoCo contact
 (`efc_address >= 0`) between the table and left gripper bodies. All five aligned
 replays registered contact, versus zero of the original five at this sampling rate.
 This comparison is specific to the synthetic scene and five seeds.
+
+## Adapt the static B601-DM reach policy
+
+Use [the demonstration, fitting and serving commands](../../../docs/sx-sim.md#adapt-ora-to-the-b601-dm-reach-task).
+The simulation host needs the matched SX packages and the policy host needs the pinned
+BF16 checkpoint. The fitted NPZ is specific to the B601-DM registry ID and prompt.
+Keep the unadapted policy available for comparisons.
+
+1. Generate `demos.npz` with `python -m scripts.eval.sx_reach_demos` and a destination.
+   The run produced 225 demonstrations and 1,800 chunks. Regeneration matched SHA-256
+   `bacb95333561327ae7aabad40d79f691b0bf4ee5f72607700ff43c07aad93e37` in the tested environment.
+   Move the file to the Spark. Fit once with `python -m scripts.eval.sx_reach`.
+2. Serve through `python -m scripts.eval.serve_sx_sim --checkpoint PATH --reach-head FILE`.
+   Wait for `SIM_READY`. The fitted head used for this run had SHA-256
+   `0e1afb1003bd6cae569d4ea98136084a9a671cb2afae08cd877bb59889bdc920`.
+   Verify the trial’s `reach_head_sha256` against your file. A refit on a different runtime
+   can have a different digest. Stop on mismatched identity, failed demos or nonfinite actions.
+3. Keep development and held-out seeds separate. The standard distribution varies each axis
+   by 25 mm. Always include `sx_reach_wide` at 50–75 mm radius to test horizontal localization.
+   Once a set informs a change, assign fresh seeds to the next held-out test.
+4. The suite scores position only. For contact evidence, preserve each executed chunk and
+   measured grasp pose. Replay with the next capture at chunk start. Compare the recorded
+   positions at each boundary, then count active constraints with the tabletop on both arms
+   at each physics step and final tick. Keep debug markers out of the model observations.
+
+| Symptom | Cause | Correction |
+| --- | --- | --- |
+| A vertical-only policy passes a reach | A 35 mm tolerance contains most of the original disk offsets | Use the wide evaluation in addition to the original seeds. |
+| The original BF16 session raises or lowers the arm past the target | Its requested heights miss even when the simulated arm tracks the command | Use the fitted translation head for the static task. Check commanded and achieved height separately. |
+| The output does not follow a disk moved during a trial | The head embeds the scene once per episode | Reset after moving the disk. Exclude moving targets from this qualification. |
+
+The first frozen head passed 20/20 standard trials on seeds 100–119 (mean 3.91 mm)
+and 20/20 wide trials on seeds 300–319 (mean 4.19 mm). No table contact was detected
+over the 120,000 replayed physics steps. The shortest final hold was 110 ticks.
+Regenerating the 40 reset observations yielded 40 distinct JPEG triples, none identical
+to the 225 training triples. This checks new disk locations within the training area.
+It does not test new scenes, camera mounts, instructions or robot bodies.
