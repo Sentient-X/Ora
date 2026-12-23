@@ -112,3 +112,42 @@ over the 120,000 replayed physics steps. The shortest final hold was 110 ticks.
 Regenerating the 40 reset observations yielded 40 distinct JPEG triples, none identical
 to the 225 training triples. This checks new disk locations within the training area.
 It does not test new scenes, camera mounts, instructions or robot bodies.
+
+## Pick and place with a free cube
+
+Use [the pick-and-place commands](../../../docs/sx-sim.md#b601-dm-pick-and-place)
+with the pinned B601-DM registry and three aligned cameras. The local simulation
+and Spark can exchange NPZ archives over Tailscale. Keep the head separate
+from the static reach head. The continuous trajectory evaluator does not use
+the streaming server.
+
+1. Run `.venv-sx/bin/python -m pytest -q ora/tests/playground/test_sx_pick.py`
+   on the simulation host. Six tests passed, including an airborne release,
+   a cube resting in the target without a lift and a table strike.
+2. Run `scripts.eval.sx_pick_sim demos` on seeds 30000–30319, then
+   `scripts.eval.sx_pick_policy embed` and `fit` on the Spark. The original
+   320 demonstrations supplied 14,720 chunks and all passed the 600 Hz replay.
+   Keep the input archives and embeddings. The training archive SHA-256 was
+   `dcd626d5cb68dedc0bf9503d2163cd2cf87f89b8a36c1ba97268c811f85511cc`.
+3. Capture evaluation images with `views` on the original render host.
+   Check the four keys are images, states, prompt and embodiment_id. Keep
+   development separate. Freeze the head before evaluating held-out scenes.
+   Run `embed`, then `predict` on the Spark. Return the predicted paths
+   and run `evaluate` on the simulator. Stop if prompt, registry, source
+   digest, reset state or any JPEG differs. Never use teacher commands as a
+   fallback for a failed trial.
+4. Keep the action logs and trial metrics. Compare a second run with
+   `--shuffle` on the same scenes. Inspect motion and collisions at the
+   physics rate. Release the model process after inference.
+
+| Symptom | Cause | Correction |
+| --- | --- | --- |
+| A collision surface extends across the open jaws | MuJoCo convexifies the complete rack and finger mesh together | For block contact use separate rack and pad boxes in the finger frame. Keep native meshes for rendering. |
+| A dropped cube ends close to the target | Final XY alone loses the sequence of contacts | Require held lift at the start, continuous bilateral carry, held lowering and a settled, released object. |
+| The wrong scene's motion occasionally passes | Randomized scenes can have similar cube and goal positions | Bind the predicted paths to the input archive, verify each regenerated observation and report all control trials. |
+
+The Spark run used a four-component head with SHA-256
+`114d879222cbb48991ed825a5b59887ceaded8312d54938449c887a07f4beed5`.
+Development passed 32/32. The fixed head passed 40/40 on seeds 7000–7039
+and 60/60 on 7040–7099. Shuffling the first group passed 2/40. Use new
+seeds after any further tuning.

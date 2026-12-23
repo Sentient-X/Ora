@@ -16,6 +16,7 @@ from sx_embodiments.tool_frames import Jaws, tool_frames
 from sx_geometry import Pose6D, mat_to_quat, quat_angle, solve_ik
 from sx_geometry.frames import FLU, RDF, RUB, Frame, Transform, recorded
 
+from ora.playground.stations import sx_pick
 from ora.robot.controllers import EefPoseController
 from ora.utils.math_utils import rotmat_to_rot6d
 from serving.sglang.omni_yam.kinematics import STATION_MJCF, package_root
@@ -29,7 +30,7 @@ SIDES = ("left", "right")
 TASK = "sx_reach"
 WIDE = "sx_reach_wide"
 PROMPT = "Hold the center of the left gripper 10 cm above the red disk."
-TABLE_Z = 0.75
+TABLE_Z = sx_pick.TABLE_Z
 SUBSTEPS = 20
 SHAPE = (450, 600, 3)
 WORLD = Frame("world", FLU)
@@ -69,7 +70,7 @@ def _yam_cameras() -> dict[str, tuple[Transform, float]]:
     return mounts
 
 
-def _scene(robot, tree: Kinematics) -> mj.MjModel:
+def _scene(robot, tree: Kinematics, pick: bool) -> mj.MjModel:
     path = materialized(robot)
     root = ET.fromstring(path.read_bytes())
     ET.SubElement(
@@ -126,6 +127,7 @@ def _scene(robot, tree: Kinematics) -> mj.MjModel:
 
     world = spec.worldbody
     world.add_geom(
+        name="table",
         type=mj.mjtGeom.mjGEOM_BOX,
         pos=[0.55, 0, TABLE_Z - 0.025],
         size=[0.65, 0.85, 0.025],
@@ -133,13 +135,16 @@ def _scene(robot, tree: Kinematics) -> mj.MjModel:
         contype=2,
         conaffinity=1,
     )
-    world.add_site(
-        name="disk",
-        pos=[0, 0, TABLE_Z + 0.001],
-        type=mj.mjtGeom.mjGEOM_CYLINDER,
-        size=[0.035, 0.001, 0],
-        rgba=[0.95, 0.04, 0.02, 1],
-    )
+    if pick:
+        sx_pick.add_scene(spec)
+    else:
+        world.add_site(
+            name="disk",
+            pos=[0, 0, TABLE_Z + 0.001],
+            type=mj.mjtGeom.mjGEOM_CYLINDER,
+            size=[0.035, 0.001, 0],
+            rgba=[0.95, 0.04, 0.02, 1],
+        )
     top, fovy = _yam_cameras()["top"]
     world.add_camera(name="top", pos=top.translation, quat=top.pose.quaternion, fovy=fovy)
     world.add_light(pos=[0.6, 0, 2], dir=[0, 0, -1])
@@ -147,7 +152,12 @@ def _scene(robot, tree: Kinematics) -> mj.MjModel:
 
 
 class Station:
-    def __init__(self, variant: str, seed: int):
+    def __init__(self, variant: str, seed: int, task: str = TASK):
+        self.pick = task == sx_pick.TASK
+        if self.pick and variant != "bimanual-b601-dm":
+            raise ValueError("pick and place requires bimanual-b601-dm")
+        self.tasks = (sx_pick.TASK,) if self.pick else (TASK, WIDE)
+        self.prompt = sx_pick.PROMPT if self.pick else PROMPT
         if variant not in START:
             raise ValueError(f"choose an sx_sim variant from {tuple(START)}")
         self.variant = variant
@@ -161,7 +171,7 @@ class Station:
             if not coord.instance.startswith(SIDES[i // width] + "_"):
                 raise ValueError("registry must order the left arm before the right arm")
         self.tree = Kinematics.of(self.robot.urdf_bytes)
-        self.model = m = _scene(self.robot, self.tree)
+        self.model = m = _scene(self.robot, self.tree, self.pick)
         self.data, self.plan = mj.MjData(m), mj.MjData(m)
         self.renderer = None
         self.timing = {}
@@ -169,12 +179,12 @@ class Station:
         ids = np.array([m.joint(name).id for name in self.robot.joint_names]).reshape(2, width)
         self.qpos, self.dofs = m.jnt_qposadr[ids], m.jnt_dofadr[ids]
         self.lo, self.hi = np.moveaxis(m.jnt_range[ids], -1, 0)
-        self.reset(seed, TASK)
+        self.reset(seed, task)
 
     def describe(self) -> dict:
         return dict(
             task=self.task,
-            prompt=PROMPT,
+            prompt=self.prompt,
             seed=self.seed,
             variant=self.variant,
             state_dim=20,
@@ -182,12 +192,14 @@ class Station:
             shapes=[SHAPE] * 3,
             preset="abc-sim",
             sim_clock="lockstep",
-            catalog=[dict(suite="Sentient-X", tasks=[dict(name=t, prompt=PROMPT, ready=True) for t in (TASK, WIDE)])],
+            catalog=[
+                dict(suite="Sentient-X", tasks=[dict(name=t, prompt=self.prompt, ready=True) for t in self.tasks])
+            ],
         )
 
     def reset(self, seed=None, task=None, variant=None) -> dict:
-        if task not in (None, TASK, WIDE) or variant not in (None, self.variant):
-            raise ValueError(f"this station runs {TASK} and {WIDE} on {self.variant}")
+        if task not in (None, *self.tasks) or variant not in (None, self.variant):
+            raise ValueError(f"this station runs {self.tasks} on {self.variant}")
         self.task = self.task if task is None else task
         self.seed = self.seed if seed is None else seed
         rng = np.random.default_rng(self.seed)
@@ -195,18 +207,25 @@ class Station:
         home = self.hi.copy()
         home[:, :-1] = START[self.variant]
         home[1, 0] *= -1
+        if self.pick:
+            home[0, :-1] = sx_pick.HOME
         self.data.ctrl[:] = home.ravel()
         initial = self.tree.coordinates(dict(zip(self.robot.joint_names, home.ravel(), strict=True)))
         for name, value in initial.items():
             self.data.joint(name).qpos[0] = value
         mj.mj_forward(self.model, self.data)
-        if self.task == WIDE:
-            # Every target lies outside the scoring radius of a vertical-only reach.
-            angle = rng.uniform(0, 2 * np.pi)
-            offset = rng.uniform(0.05, 0.075) * np.array([np.cos(angle), np.sin(angle)])
+        if self.pick:
+            self.goal = sx_pick.place(self.model, self.data, rng)
+            self.progress = sx_pick.Progress(self.data.body("block").xpos[:2].copy())
+            self.anchor = None
         else:
-            offset = rng.uniform(-0.025, 0.025, 2)
-        self.place_disk(offset)
+            if self.task == WIDE:
+                # Every target lies outside the scoring radius of a vertical-only reach.
+                angle = rng.uniform(0, 2 * np.pi)
+                offset = rng.uniform(0.05, 0.075) * np.array([np.cos(angle), np.sin(angle)])
+            else:
+                offset = rng.uniform(-0.025, 0.025, 2)
+            self.place_disk(offset)
         self.max_tracking_m = self.max_tracking_rad = 0.0
         self.timing.clear()
         return self.describe()
@@ -261,6 +280,8 @@ class Station:
         return dict(images=self.views(), q=self.joints(), state=self.capture_state(), metrics=self.metrics())
 
     def distance(self) -> float:
+        if self.pick:
+            return float(np.linalg.norm(self.data.body("block").xpos[:2] - self.goal[:2]))
         return float(np.linalg.norm(self.data.site("left").xpos - self.goal))
 
     def metrics(self) -> dict:
@@ -271,7 +292,7 @@ class Station:
             distance_m=self.distance(),
             max_tracking_m=self.max_tracking_m,
             max_tracking_rad=self.max_tracking_rad,
-            success=self.held >= 3,
+            **(self.progress.metrics() if self.pick else dict(success=self.held >= 3)),
         )
 
     def _solve(self, i: int, goal):
@@ -332,7 +353,12 @@ class Station:
             on_start()  # pipelined client captures the next anchor before the first tick
         for knot, goals in knots:
             self.data.ctrl[:] = knot
-            mj.mj_step(self.model, self.data, nstep=SUBSTEPS)
+            if self.pick:
+                for _ in range(SUBSTEPS):
+                    mj.mj_step(self.model, self.data)
+                    self.progress.update(self.model, self.data)
+            else:
+                mj.mj_step(self.model, self.data, nstep=SUBSTEPS)
             mj.mj_forward(self.model, self.data)
             # Measure actual tracking after physics, including underactuation and servo lag.
             for side, goal in zip(SIDES, goals, strict=True):
@@ -340,7 +366,10 @@ class Station:
                 angle = quat_angle(mat_to_quat(site.xmat.reshape(3, 3)), goal.quaternion)
                 self.max_tracking_rad = max(self.max_tracking_rad, angle)
                 self.max_tracking_m = max(self.max_tracking_m, float(np.linalg.norm(site.xpos - goal.position)))
-            self.held = self.held + 1 if self.distance() < 0.035 else 0
+            if self.pick:
+                self.progress.update(self.model, self.data, tick=True)
+            else:
+                self.held = self.held + 1 if self.distance() < 0.035 else 0
             on_tick()
         return self.metrics()
 
@@ -353,7 +382,4 @@ class Station:
 def make(args) -> Station:
     if args.preset not in (None, "abc-sim") or args.sim_clock not in (None, "lockstep"):
         raise ValueError("sx_sim requires the abc-sim preset and lockstep clock")
-    station = Station(args.variant or "bimanual-b601-dm", args.seed)
-    if args.task == WIDE:
-        station.reset(task=WIDE)
-    return station
+    return Station(args.variant or "bimanual-b601-dm", args.seed, args.task or TASK)
