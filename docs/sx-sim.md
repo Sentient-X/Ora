@@ -208,6 +208,150 @@ A physical camera would need another way to recover those pixels.
 When enabled, alignment uses the unmodified native depth image.
 Calling `station.views()` returns the three native RGB images.
 
+### Learned embodiment adapter
+
+Use `--adapter envs/sx-sim/contact-v2.npz` with `scripts.eval.sx_native` for
+a free instruction on any of the three calibrated robots. The option also
+enables depth. Leave off `--depth-alignment`. The learned weights replace
+the geometric estimate of the local grasp. The RGB observations, measured
+anchors, native text and action interface, policy weights and decoder stay
+the same.
+
+The network estimates the chance of retention under load, finger contact
+and table contact. All three robots share an 11 → 64 → 48 → 3 perceptron.
+Its inputs are a two-axis offset in the jaw frame, grasp height, patch
+width and height, two inclination components, squeeze and a three-way
+embodiment code. Just before executing the first chunk the controller measures isolated surfaces in
+overhead depth. It ranks candidate local poses under position, orientation
+and squeeze errors, penalizes table contact and blends the strongest
+candidates. During descent it applies rate-limited translation and rotation
+corrections and remaps closure. Ora supplies the motion of both hands.
+The adapter has no language input, task or object label, goal coordinates,
+reward, fixture detector or access to scene body poses.
+
+The projection assumes a calibrated horizontal work surface and initially
+stationary, compact items. It can bias a deliberate off-center approach,
+confuse a nearby object with the intended one or align to an old location
+after an item moves. The strength of the correction matters. An assisted
+episode measures the complete system. It cannot isolate Ora's unaided
+performance or show that a learned mapping beats geometric alignment.
+
+Partial closure gets extra assistance after seven consecutive 30 Hz
+samples of centered overlap and a command over 0.08. The adapter can
+increase a weak close command substantially. It can also affect a hand
+intended to push or touch. Fully open and fully closed commands stay exact.
+
+Version 2 adds a shared linear estimate of the 90th percentile of the
+radius swept by released stock. After each successful probe both fingers
+open. The simulator measures the furthest corner from the release axis
+over the next 300 ms. A quantile regression on the same GPU uses only
+width, height and body. There were 5,646 fitting and 1,146 validation
+examples with a retained load. For validation stock, the estimated
+radius covered the following fractions of observed releases.
+
+| Body | Estimated radius | Observed 90th percentile | Coverage |
+| --- | ---: | ---: | ---: |
+| B601-DM | 70.5 mm | 66.9 mm | 93.1% |
+| PiPER | 79.3 mm | 78.7 mm | 90.7% |
+| Static upper body | 79.2 mm | 80.3 mm | 89.5% |
+
+Near the work surface, a descending, partially closed hand uses the
+estimated radius to avoid raised surfaces in the initial depth cloud.
+The controller searches within 45 mm of Ora's proposed XY and penalizes
+displacement. The proximity term excludes compact grasp candidates.
+The estimated radius is a statistical guide. The controller has no
+knowledge of whether the hand actually holds a load. It can move away
+from an intentional edge or miss obstacles outside the initial view.
+
+#### Rebuild the response model
+
+Use the station environment above to generate independent physical probes
+with a fresh output directory. Both hands squeeze randomized square stock
+and undergo a 75 mm vertical load test. The labels use MuJoCo contacts and
+lift sampled at 60 Hz. The final eight samples must all retain the load.
+The training data contain no Ora rollout, natural-language demonstration
+or task evaluation. The final 46 × 62 mm stock size is reserved for validation.
+
+```bash
+mkdir probes
+for robot in bimanual-b601-dm bimanual-piper sentient-static-upper-body; do
+  OPENBLAS_NUM_THREADS=1 .venv-sx/bin/python -m scripts.eval.sx_contact_data \
+    "probes/$robot.npz" --variant "$robot" --count 512 --seed 42177
+done
+```
+
+Copy the three numeric files and `scripts/eval/sx_train_contact.py` to the
+Spark. In the CUDA environment run the following from their directory.
+
+```bash
+OMP_NUM_THREADS=2 nice -n 10 python sx_train_contact.py response.npz \
+  bimanual-b601-dm.npz bimanual-piper.npz sentient-static-upper-body.npz
+```
+
+AdamW used seed 7181 and 100 epochs on the GB10. The 9,216 fitting probes
+and 1,536 validation probes are balanced across bodies. The bundled
+[training receipt](../envs/sx-sim/contact-v2.json) records the input and
+weight hashes and all three output scores. Retention results on validation
+stock follow. The prior always predicts each body's fitting-set retention
+rate. Lower Brier score is better.
+
+| Robot | Retention accuracy at 0.5 | Brier score | Prior Brier score |
+| --- | ---: | ---: | ---: |
+| B601-DM pair | 91.4% | 0.0588 | 0.2133 |
+| AgileX PiPER pair | 92.4% | 0.0547 | 0.2412 |
+| Static upper body | 94.1% | 0.0427 | 0.1566 |
+
+#### Fixture evaluation
+
+Serve frozen BF16 Ora on the Spark as above. Use a separate directory per
+configuration and a fresh base seed for a new test. A rerun of these seeds
+is a reproduction. The second command needs no GPU.
+
+```bash
+dir=.cache/fixtures
+seed=163485497
+weights=envs/sx-sim/contact-v2.npz
+.venv-sx/bin/python -m scripts.eval.sx_transfer_suite "$dir" --unseen --observe-chunks 60 --seed "$seed" --adapter "$weights"
+.venv-sx/bin/python -m scripts.eval.sx_transfer_suite "$dir" --unseen --observe-chunks 60 --seed "$seed" --adapter "$weights" --replay
+```
+
+Each robot gets two scenes per instruction, one per hand, with distinct
+convex objects, random placement, yaw, dimensions, mass and a movable
+yellow distractor. A robot-table strike or 10 mm of distractor movement
+fails a trial. No outcome uses the model's stop token as proof of success.
+
+| Request | Required outcome | Chunks |
+| --- | --- | ---: |
+| Extract from a frame | Hold the object unsupported more than 50 mm above rest with both fingers of the specified hand for the last half second. | 30 |
+| Carry over a barrier | Cross the barrier and reach within 60 mm horizontally of the marker, with bilateral contact above 50 mm at every 30 Hz sample from the source through arrival. | 38 |
+| Deposit in a tray | Carry from the source to the tray under the same contact and height requirements. Release within 40 mm, settle and withdraw both grippers at least 100 mm for the last 15 samples. | 50 |
+
+A score above 80% on each body requires at least five successes out of
+six on each. This small test covers single-hand manipulation with both arms
+available. Novelty is relative to adapter fitting. Ora's pretraining may
+include similar tasks or objects.
+
+The optional 60-chunk observation runs for up to ten simulated seconds.
+The main score uses the original 30, 38 or 50 chunks. A separate replay
+of the full recording produces the `extended` entry. The two observations
+share one trajectory and must never be counted as independent trials.
+The manifest binds the source, weights, scene and time budgets.
+
+#### Frozen evaluations
+
+The first attempt at `6943943` stopped at 4/7 when a second B601 miss
+made the target unreachable. It used seeds 176735461–176735463. All
+three crossed the barrier, the static upper body extracted the plug and
+B601 missed the deposit. The next run used the same contact network
+with sustained-overlap pressure assistance at `b2d00cd`. On seeds
+159140930–159140935 the B601 pair passed 2/6, PiPER 3/6 and the static
+upper body 3/6. Extraction scored 1/6, crossing 5/6 and deposit 2/6.
+For these earlier versions use `contact-v1.npz` at the matching commit
+and omit `--observe-chunks`. Replaying an earlier cohort requires that
+exact source. New seeds change the scene and policy sampling together.
+Differences between cohorts cannot establish an improvement due to the
+adapter alone.
+
 ### Evaluate held-out instructions
 
 The commands below illustrate an assisted run with known seeds. Use a

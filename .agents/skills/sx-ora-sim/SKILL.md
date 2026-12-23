@@ -281,3 +281,47 @@ shasum -a 256 "$dir/results.json" "$dir"/*.trace.json > "$dir/before.sha256"
 .venv-sx/bin/python -m scripts.eval.sx_transfer_suite "$dir" --seed "$seed" --depth-alignment --replay
 shasum -a 256 -c "$dir/before.sha256"
 ```
+
+## Learn local contact response with frozen Ora
+
+Use the [probe, Spark training and fixture commands](../../../docs/sx-sim.md#learned-embodiment-adapter)
+with MuJoCo 3.11.0, SX at `48886234` and embodiments at `fc3ed20e`.
+Check the three body identities and run
+`.venv-sx/bin/python -m pytest -q ora/tests/playground/test_sx_{contact,unseen}.py`.
+The scripted controls only establish that the physical tasks are feasible.
+
+1. Collect 512 probes per size and robot with seed 42177. Check all seven
+   groups in each log. Send only the numeric probes and trainer to the GB10.
+   The Spark run printed `epoch 100 loss 0.054309483617544174` for the final
+   minibatch and reported 9,216 fitting rows and 1,536 validation rows.
+   Check `shasum -a 256 envs/sx-sim/contact-v2.npz` against the JSON receipt.
+2. Run the full policy without a fitted action head. Supply the weights to
+   the MuJoCo station with `--adapter`. Keep task text, item position, target,
+   episode score and scene state out of the learned response. Stop on a
+   changed source, body, weight or scene hash. Preserve all misses. Never
+   pool partial cohorts, scripted tests or calibration probes into a score.
+3. Lock a fresh six-scene suite for each new candidate. Use the matching
+   checkout, adapter and seed with `--unseen --replay` to verify a complete
+   cohort. Each robot needs at least 5/6. A second miss on any one robot
+   makes the gate unattainable for that candidate.
+
+| Failure | Cause | Fix or stop condition |
+| --- | --- | --- |
+| Integer pose test raised a NumPy casting error | Normalizing a copied integer axis in place | Convert the axis to float before division and check a proper orthonormal rotation. |
+| High retention accuracy but no lift | In scene 176735461 B601-DM touched the plug without lifting. PiPER stayed open. Probe accuracy conditions on a proposed contact and squeeze. | Inspect actual closure, command and local overlap. Count only audited physical outcomes. |
+| Grip assist touched a hover object in a development replay | A single nearby command could trigger loaded squeeze during a descent. | Check for sustained centered overlap and test release. Seven consecutive rows prevented contact in all three recorded hover approaches on 12790286. This did not establish hover success. |
+
+Use the v2 trainer and probe generator together at `1cd676b`. The earlier
+probe files omit the release radius. With the same sizes and RNG seed the
+10,752 original feature and contact rows were identical. Check
+`response.json` for 1,784 + 1,637 + 2,225 retained training rows. On the
+separate size group the 90th-percentile model covered 93.1%, 90.7% and 89.5%
+of measured radii. These figures say nothing about policy completion.
+
+The first full suite at `b2d00cd` scored 8/18. All 18 traces and the scores
+reproduced byte for byte. B601-DM carried the object to the tray on
+159140932 but finished 69 mm from center. Local clearance is learned from
+blind drops. Never use the goal marker as a controller input. For
+`--observe-chunks 60` lock the seed and arguments on both commands. The
+primary result comes from the deadline prefix. Only the nested `extended`
+result and full trace use all available chunks. Keep late outcomes separate.
