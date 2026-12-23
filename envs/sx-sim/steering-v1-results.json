@@ -1,0 +1,1037 @@
+{
+  "source": "e4985f1dcb12b3abb52557ce72d7969cd6437fdc",
+  "checkpoint": "0e2b03e6a19cdfa0ba7eb0df8831ab181622934b37a345f7688bdf3a9bad6884",
+  "steering": "02c803f652c649ef9517c259981273bb5a7f686b347d7a1465359f60a8ee0c9b",
+  "contact": "a647eed8620ea6c8003ea58f4cbb91cf9b8c9f36ccdfd4036c834a0b77cf8427",
+  "visual_mse_reduction": {
+    "bimanual-b601-dm": {
+      "single_vector": 0.02250504493713379,
+      "camera_vectors": 0.048749327659606934,
+      "per_position": 0.4143310785293579,
+      "dynamic_only": 0.44179171323776245,
+      "full": 0.5402442812919617
+    },
+    "bimanual-piper": {
+      "single_vector": 0.030044198036193848,
+      "camera_vectors": 0.04625123739242554,
+      "per_position": 0.3898162245750427,
+      "dynamic_only": 0.44381165504455566,
+      "full": 0.5240180492401123
+    },
+    "sentient-static-upper-body": {
+      "single_vector": 0.05330771207809448,
+      "camera_vectors": 0.06921917200088501,
+      "per_position": 0.4188499450683594,
+      "dynamic_only": 0.563997745513916,
+      "full": 0.6041606068611145
+    }
+  },
+  "conditional_actions": {
+    "cylinders": {
+      "all": {
+        "native": {
+          "mean_kl": 0.8837898376824644,
+          "top1": 41,
+          "slots": 120
+        },
+        "steered": {
+          "mean_kl": 0.28874305984742626,
+          "top1": 65,
+          "slots": 120
+        },
+        "kl_reduction": 0.6732899072424406,
+        "closer": 23,
+        "pairs": 24
+      },
+      "bimanual-b601-dm": {
+        "native": {
+          "mean_kl": 0.6184335357509554,
+          "top1": 16,
+          "slots": 40
+        },
+        "steered": {
+          "mean_kl": 0.1917630046606064,
+          "top1": 21,
+          "slots": 40
+        },
+        "kl_reduction": 0.689921400482024,
+        "closer": 8,
+        "pairs": 8
+      },
+      "bimanual-piper": {
+        "native": {
+          "mean_kl": 0.9783077330561355,
+          "top1": 13,
+          "slots": 40
+        },
+        "steered": {
+          "mean_kl": 0.2868318166292738,
+          "top1": 21,
+          "slots": 40
+        },
+        "kl_reduction": 0.7068081883261417,
+        "closer": 7,
+        "pairs": 8
+      },
+      "sentient-static-upper-body": {
+        "native": {
+          "mean_kl": 1.0546282442403025,
+          "top1": 12,
+          "slots": 40
+        },
+        "steered": {
+          "mean_kl": 0.38763435825239867,
+          "top1": 23,
+          "slots": 40
+        },
+        "kl_reduction": 0.6324445506087981,
+        "closer": 8,
+        "pairs": 8
+      }
+    },
+    "fixtures": {
+      "chunk_0": {
+        "native": {
+          "mean_kl": 1.5714707025016348,
+          "top1": 24,
+          "slots": 90
+        },
+        "steered": {
+          "mean_kl": 0.38345538422646414,
+          "top1": 55,
+          "slots": 90
+        },
+        "kl_reduction": 0.7559894793991139,
+        "closer": 17,
+        "pairs": 18
+      },
+      "extract": {
+        "native": {
+          "mean_kl": 1.0743409375660122,
+          "top1": 22,
+          "slots": 60
+        },
+        "steered": {
+          "mean_kl": 0.5486023297300562,
+          "top1": 38,
+          "slots": 60
+        },
+        "kl_reduction": 0.48935918706314063,
+        "closer": 10,
+        "pairs": 12
+      },
+      "all": {
+        "native": {
+          "mean_kl": 1.2986263788822625,
+          "top1": 63,
+          "slots": 180
+        },
+        "steered": {
+          "mean_kl": 0.48862792454504717,
+          "top1": 106,
+          "slots": 180
+        },
+        "kl_reduction": 0.623734792014919,
+        "closer": 33,
+        "pairs": 36
+      },
+      "bimanual-b601-dm": {
+        "native": {
+          "mean_kl": 1.8280950773817797,
+          "top1": 20,
+          "slots": 60
+        },
+        "steered": {
+          "mean_kl": 0.3096681008891513,
+          "top1": 36,
+          "slots": 60
+        },
+        "kl_reduction": 0.8306061294510667,
+        "closer": 12,
+        "pairs": 12
+      },
+      "chunk_18": {
+        "native": {
+          "mean_kl": 1.0257820552628902,
+          "top1": 39,
+          "slots": 90
+        },
+        "steered": {
+          "mean_kl": 0.5938004648636303,
+          "top1": 51,
+          "slots": 90
+        },
+        "kl_reduction": 0.421124144434902,
+        "closer": 16,
+        "pairs": 18
+      },
+      "cross": {
+        "native": {
+          "mean_kl": 1.3007387428544461,
+          "top1": 22,
+          "slots": 60
+        },
+        "steered": {
+          "mean_kl": 0.4705166570531825,
+          "top1": 39,
+          "slots": 60
+        },
+        "kl_reduction": 0.6382696681882153,
+        "closer": 11,
+        "pairs": 12
+      },
+      "deposit": {
+        "native": {
+          "mean_kl": 1.520799456226329,
+          "top1": 19,
+          "slots": 60
+        },
+        "steered": {
+          "mean_kl": 0.4467647868519028,
+          "top1": 29,
+          "slots": 60
+        },
+        "kl_reduction": 0.7062303086558874,
+        "closer": 12,
+        "pairs": 12
+      },
+      "bimanual-piper": {
+        "native": {
+          "mean_kl": 0.792574298971643,
+          "top1": 26,
+          "slots": 60
+        },
+        "steered": {
+          "mean_kl": 0.35340205406343256,
+          "top1": 40,
+          "slots": 60
+        },
+        "kl_reduction": 0.5541086122500212,
+        "closer": 11,
+        "pairs": 12
+      },
+      "sentient-static-upper-body": {
+        "native": {
+          "mean_kl": 1.2752097602933645,
+          "top1": 17,
+          "slots": 60
+        },
+        "steered": {
+          "mean_kl": 0.8028136186825577,
+          "top1": 30,
+          "slots": 60
+        },
+        "kl_reduction": 0.37044583277195986,
+        "closer": 10,
+        "pairs": 12
+      }
+    }
+  },
+  "matched_extraction": {
+    "bimanual-b601-dm": {
+      "shared": {
+        "seed": 163485497,
+        "embodiment_id": "02c1d900f114c14a64bcb97b8efc5ddb10f3771c6429456888f8eaf96b262804",
+        "checkpoint": "0e2b03e6a19cdfa0ba7eb0df8831ab181622934b37a345f7688bdf3a9bad6884",
+        "adapter_sha256": "a647eed8620ea6c8003ea58f4cbb91cf9b8c9f36ccdfd4036c834a0b77cf8427",
+        "scene_xml_sha256": "489ddc53ab471e76e091ef1cce74df09a54bbd5c753c7e435782074b9d5cfa40",
+        "prompt": "With your left hand, lift the blue object out of the gray frame. Hold it up without letting go.",
+        "depth_alignment": true,
+        "initial_anchor": [
+          0.4583955705165863,
+          0.3195783495903015,
+          1.1053800582885742,
+          0.1490069478750229,
+          -0.9526347517967224,
+          0.26511117815971375,
+          -0.1372872143983841,
+          -0.28543803095817566,
+          -0.9485132098197937,
+          0.0,
+          0.41253042221069336,
+          -0.3003573417663574,
+          1.1273345947265625,
+          0.005064654164016247,
+          -0.9200425744056702,
+          -0.3917856216430664,
+          -0.15713109076023102,
+          0.38619139790534973,
+          -0.9089367389678955,
+          0.0
+        ]
+      },
+      "control": {
+        "success": false,
+        "end_hold_s": {
+          "left": 0.0,
+          "right": 0.0
+        },
+        "table_hit": false,
+        "peak_held_lift_m": 0.20901277061781187,
+        "displacement_z_m": 0.009779115504293112,
+        "chunks": 30,
+        "other_motion_m": 0.00015294310049385196,
+        "finger_touch": [
+          "left"
+        ]
+      },
+      "stream": {
+        "success": true,
+        "end_hold_s": {
+          "left": 1.0250000000001531,
+          "right": 0.0
+        },
+        "table_hit": false,
+        "peak_held_lift_m": 0.17954658455230266,
+        "displacement_z_m": 0.17570202106728827,
+        "chunks": 30,
+        "other_motion_m": 0.00015294310049385196,
+        "finger_touch": [
+          "left"
+        ]
+      },
+      "stream_extended": {
+        "success": true,
+        "end_hold_s": {
+          "left": 6.025000000000935,
+          "right": 0.0
+        },
+        "table_hit": false,
+        "peak_held_lift_m": 0.18695260810510272,
+        "displacement_z_m": 0.18556431365172033,
+        "chunks": 60,
+        "other_motion_m": 0.00015294310049385196,
+        "finger_touch": [
+          "left"
+        ]
+      },
+      "yam": {
+        "success": false,
+        "end_hold_s": {
+          "left": 0.0,
+          "right": 0.0
+        },
+        "table_hit": false,
+        "peak_held_lift_m": 0.06349701728110346,
+        "displacement_z_m": 0.007145994011287571,
+        "chunks": 30,
+        "other_motion_m": 0.00015294310049385196,
+        "finger_touch": [
+          "left"
+        ]
+      },
+      "yam_extended": {
+        "success": true,
+        "end_hold_s": {
+          "left": 4.126666666667312,
+          "right": 0.0
+        },
+        "table_hit": false,
+        "peak_held_lift_m": 0.2407750752846366,
+        "displacement_z_m": 0.23961644313858244,
+        "chunks": 60,
+        "other_motion_m": 0.00015294310049385196,
+        "finger_touch": [
+          "left"
+        ]
+      }
+    },
+    "bimanual-piper": {
+      "shared": {
+        "seed": 163485497,
+        "embodiment_id": "34d0dbfbf251115790196880254fe754ec67c38b24eb2c33c06299dacf5a9d27",
+        "checkpoint": "0e2b03e6a19cdfa0ba7eb0df8831ab181622934b37a345f7688bdf3a9bad6884",
+        "adapter_sha256": "a647eed8620ea6c8003ea58f4cbb91cf9b8c9f36ccdfd4036c834a0b77cf8427",
+        "scene_xml_sha256": "489ddc53ab471e76e091ef1cce74df09a54bbd5c753c7e435782074b9d5cfa40",
+        "prompt": "With your left hand, lift the blue object out of the gray frame. Hold it up without letting go.",
+        "depth_alignment": true,
+        "initial_anchor": [
+          0.45839574933052063,
+          0.3195786774158478,
+          1.1053800582885742,
+          0.14900416135787964,
+          -0.9526351094245911,
+          0.2651115655899048,
+          -0.13728727400302887,
+          -0.2854379415512085,
+          -0.9485132694244385,
+          0.2631579041481018,
+          0.41253289580345154,
+          -0.3003501892089844,
+          1.1273345947265625,
+          0.005018759053200483,
+          -0.9200453758239746,
+          -0.39177966117858887,
+          -0.15711595118045807,
+          0.38619309663772583,
+          -0.9089386463165283,
+          0.2631579041481018
+        ]
+      },
+      "control": {
+        "success": false,
+        "end_hold_s": {
+          "left": 0.0,
+          "right": 0.0
+        },
+        "table_hit": false,
+        "peak_held_lift_m": 0.01834678526921618,
+        "displacement_z_m": 1.0958204975763941e-05,
+        "chunks": 30,
+        "other_motion_m": 0.00015294310049385196,
+        "finger_touch": [
+          "left"
+        ]
+      },
+      "stream": {
+        "success": false,
+        "end_hold_s": {
+          "left": 0.0,
+          "right": 0.0
+        },
+        "table_hit": false,
+        "peak_held_lift_m": 0.006666074462637228,
+        "displacement_z_m": 0.0033785255289418004,
+        "chunks": 30,
+        "other_motion_m": 0.00015294310049385196,
+        "finger_touch": [
+          "left"
+        ]
+      },
+      "stream_extended": {
+        "success": true,
+        "end_hold_s": {
+          "left": 4.413333333334023,
+          "right": 0.0
+        },
+        "table_hit": false,
+        "peak_held_lift_m": 0.1886134053074321,
+        "displacement_z_m": 0.18810912740162455,
+        "chunks": 60,
+        "other_motion_m": 0.00015294310049385196,
+        "finger_touch": [
+          "left"
+        ]
+      },
+      "yam": {
+        "success": false,
+        "end_hold_s": {
+          "left": 0.0,
+          "right": 0.0
+        },
+        "table_hit": false,
+        "peak_held_lift_m": 0.030401635973647645,
+        "displacement_z_m": 1.4202788488626439e-05,
+        "chunks": 30,
+        "other_motion_m": 0.00015294310049385196,
+        "finger_touch": [
+          "left"
+        ]
+      },
+      "yam_extended": {
+        "success": false,
+        "end_hold_s": {
+          "left": 0.0,
+          "right": 0.0
+        },
+        "table_hit": false,
+        "peak_held_lift_m": 0.030401635973647645,
+        "displacement_z_m": -0.009632916416533077,
+        "chunks": 60,
+        "other_motion_m": 0.00015294310049385196,
+        "finger_touch": [
+          "left"
+        ]
+      }
+    },
+    "sentient-static-upper-body": {
+      "shared": {
+        "seed": 163485497,
+        "embodiment_id": "9343a4ec2e1a87dd796204a83c433754359c17c5f4bbf6abbc9bab644d29d8a0",
+        "checkpoint": "0e2b03e6a19cdfa0ba7eb0df8831ab181622934b37a345f7688bdf3a9bad6884",
+        "adapter_sha256": "a647eed8620ea6c8003ea58f4cbb91cf9b8c9f36ccdfd4036c834a0b77cf8427",
+        "scene_xml_sha256": "489ddc53ab471e76e091ef1cce74df09a54bbd5c753c7e435782074b9d5cfa40",
+        "prompt": "With your left hand, lift the blue object out of the gray frame. Hold it up without letting go.",
+        "depth_alignment": true,
+        "initial_anchor": [
+          0.4583955705165863,
+          0.3195784091949463,
+          1.1053800582885742,
+          0.14900626242160797,
+          -0.952634871006012,
+          0.26511120796203613,
+          -0.13728635013103485,
+          -0.28543785214424133,
+          -0.948513388633728,
+          0.0,
+          0.41253048181533813,
+          -0.3003573417663574,
+          1.127334475517273,
+          0.005065775476396084,
+          -0.9200425744056702,
+          -0.3917856812477112,
+          -0.15713025629520416,
+          0.38619136810302734,
+          -0.9089369177818298,
+          0.0
+        ]
+      },
+      "control": {
+        "success": false,
+        "end_hold_s": {
+          "left": 0.0,
+          "right": 0.0
+        },
+        "table_hit": false,
+        "peak_held_lift_m": 0.0,
+        "displacement_z_m": 1.296821085761124e-05,
+        "chunks": 30,
+        "other_motion_m": 0.00015294310049385196,
+        "finger_touch": []
+      },
+      "stream": {
+        "success": true,
+        "end_hold_s": {
+          "left": 1.0100000000001548,
+          "right": 0.0
+        },
+        "table_hit": false,
+        "peak_held_lift_m": 0.22728818327120448,
+        "displacement_z_m": 0.22728818327120448,
+        "chunks": 30,
+        "other_motion_m": 0.00015294310049385196,
+        "finger_touch": [
+          "left"
+        ]
+      },
+      "stream_extended": {
+        "success": true,
+        "end_hold_s": {
+          "left": 6.010000000000936,
+          "right": 0.0
+        },
+        "table_hit": false,
+        "peak_held_lift_m": 0.3203581805087651,
+        "displacement_z_m": 0.3203581805087651,
+        "chunks": 60,
+        "other_motion_m": 0.00015294310049385196,
+        "finger_touch": [
+          "left"
+        ]
+      },
+      "yam": {
+        "success": false,
+        "end_hold_s": {
+          "left": 0.0,
+          "right": 0.0
+        },
+        "table_hit": false,
+        "peak_held_lift_m": 0.021304090930818864,
+        "displacement_z_m": 0.0007828079657136167,
+        "chunks": 30,
+        "other_motion_m": 0.00015294310049385196,
+        "finger_touch": [
+          "left"
+        ]
+      },
+      "yam_extended": {
+        "success": true,
+        "end_hold_s": {
+          "left": 3.071666666667147,
+          "right": 0.0
+        },
+        "table_hit": false,
+        "peak_held_lift_m": 0.2054862951514952,
+        "displacement_z_m": 0.20112091544622368,
+        "chunks": 60,
+        "other_motion_m": 0.00015294310049385196,
+        "finger_touch": [
+          "left"
+        ]
+      }
+    }
+  },
+  "fresh": {
+    "planned_seeds": [
+      207514814,
+      207514815,
+      207514816,
+      207514817,
+      207514818,
+      207514819
+    ],
+    "required_per_body": 5,
+    "stopped": "unreachable",
+    "results": [
+      {
+        "variant": "bimanual-b601-dm",
+        "wrists": "native",
+        "steering_sha256": "02c803f652c649ef9517c259981273bb5a7f686b347d7a1465359f60a8ee0c9b",
+        "depth_alignment": true,
+        "adapter_sha256": "a647eed8620ea6c8003ea58f4cbb91cf9b8c9f36ccdfd4036c834a0b77cf8427",
+        "overhead": "native",
+        "embodiment_id": "02c1d900f114c14a64bcb97b8efc5ddb10f3771c6429456888f8eaf96b262804",
+        "seed": 207514814,
+        "scene_xml_sha256": "5110c0c99aa7e241609b04141f75a517d199726b3b6eeee185045ce05a210bb3",
+        "prompt": "With your left hand, lift the blue object out of the gray frame. Hold it up without letting go.",
+        "server": "sx-steer-02c803f652c649ef9517c259981273bb5a7f686b347d7a1465359f60a8ee0c9b",
+        "checkpoint": "0e2b03e6a19cdfa0ba7eb0df8831ab181622934b37a345f7688bdf3a9bad6884",
+        "termination": "chunk_budget",
+        "chunks": 30,
+        "table_hit": false,
+        "other_motion_m": 0.00015294310049385196,
+        "motion_m": 0.1465782713735573,
+        "finger_touch": [
+          "left"
+        ],
+        "end_hold_s": {
+          "left": 1.621666666666754,
+          "right": 0.0
+        },
+        "alignment_m": 0.035368985750220995,
+        "goal_xy": null,
+        "final_goal_xy_m": null,
+        "min_goal_xy_m": null,
+        "displacement_xy_m": 0.02979809642325419,
+        "displacement_z_m": 0.14351746614405736,
+        "peak_lift_m": 0.14351746614405736,
+        "end_held": [
+          "left"
+        ],
+        "peak_held_lift_m": 0.14351746614405736,
+        "longest_hold_s": 1.621666666666754,
+        "settled_ticks": 0,
+        "placed": false,
+        "start_left_m": 0.3242646206775279,
+        "min_left_m": 0.0019206199363044798,
+        "end_left_m": 0.006391704870871839,
+        "start_right_m": 0.6959661571556478,
+        "min_right_m": 0.6429505842486195,
+        "end_right_m": 0.6429505842486195,
+        "task": "extract",
+        "side": "left",
+        "shape": "pentagonal plug",
+        "touch": true,
+        "success": true
+      },
+      {
+        "variant": "bimanual-piper",
+        "wrists": "native",
+        "steering_sha256": "02c803f652c649ef9517c259981273bb5a7f686b347d7a1465359f60a8ee0c9b",
+        "depth_alignment": true,
+        "adapter_sha256": "a647eed8620ea6c8003ea58f4cbb91cf9b8c9f36ccdfd4036c834a0b77cf8427",
+        "overhead": "native",
+        "embodiment_id": "34d0dbfbf251115790196880254fe754ec67c38b24eb2c33c06299dacf5a9d27",
+        "seed": 207514814,
+        "scene_xml_sha256": "5110c0c99aa7e241609b04141f75a517d199726b3b6eeee185045ce05a210bb3",
+        "prompt": "With your left hand, lift the blue object out of the gray frame. Hold it up without letting go.",
+        "server": "sx-steer-02c803f652c649ef9517c259981273bb5a7f686b347d7a1465359f60a8ee0c9b",
+        "checkpoint": "0e2b03e6a19cdfa0ba7eb0df8831ab181622934b37a345f7688bdf3a9bad6884",
+        "termination": "chunk_budget",
+        "chunks": 30,
+        "table_hit": false,
+        "other_motion_m": 0.00015294310049385196,
+        "motion_m": 0.016598301924652697,
+        "finger_touch": [
+          "left"
+        ],
+        "end_hold_s": {
+          "left": 0.0,
+          "right": 0.0
+        },
+        "alignment_m": 0.07549984964100731,
+        "goal_xy": null,
+        "final_goal_xy_m": null,
+        "min_goal_xy_m": null,
+        "displacement_xy_m": 0.014380111747540662,
+        "displacement_z_m": 1.2076223489421167e-05,
+        "peak_lift_m": 0.00723406955229966,
+        "end_held": [],
+        "peak_held_lift_m": 0.007175259837019943,
+        "longest_hold_s": 0.0,
+        "settled_ticks": 0,
+        "placed": false,
+        "start_left_m": 0.3242646418523287,
+        "min_left_m": 0.009583100541592454,
+        "end_left_m": 0.038147945428909716,
+        "start_right_m": 0.6959598239450616,
+        "min_right_m": 0.6935162068671882,
+        "end_right_m": 0.706062418105081,
+        "task": "extract",
+        "side": "left",
+        "shape": "pentagonal plug",
+        "touch": true,
+        "success": false
+      },
+      {
+        "variant": "sentient-static-upper-body",
+        "wrists": "native",
+        "steering_sha256": "02c803f652c649ef9517c259981273bb5a7f686b347d7a1465359f60a8ee0c9b",
+        "depth_alignment": true,
+        "adapter_sha256": "a647eed8620ea6c8003ea58f4cbb91cf9b8c9f36ccdfd4036c834a0b77cf8427",
+        "overhead": "native",
+        "embodiment_id": "9343a4ec2e1a87dd796204a83c433754359c17c5f4bbf6abbc9bab644d29d8a0",
+        "seed": 207514814,
+        "scene_xml_sha256": "5110c0c99aa7e241609b04141f75a517d199726b3b6eeee185045ce05a210bb3",
+        "prompt": "With your left hand, lift the blue object out of the gray frame. Hold it up without letting go.",
+        "server": "sx-steer-02c803f652c649ef9517c259981273bb5a7f686b347d7a1465359f60a8ee0c9b",
+        "checkpoint": "0e2b03e6a19cdfa0ba7eb0df8831ab181622934b37a345f7688bdf3a9bad6884",
+        "termination": "chunk_budget",
+        "chunks": 30,
+        "table_hit": false,
+        "other_motion_m": 0.00015294310049385196,
+        "motion_m": 0.0060176578289704,
+        "finger_touch": [
+          "left"
+        ],
+        "end_hold_s": {
+          "left": 0.0,
+          "right": 0.0
+        },
+        "alignment_m": 0.0555267800812749,
+        "goal_xy": null,
+        "final_goal_xy_m": null,
+        "min_goal_xy_m": null,
+        "displacement_xy_m": 0.0021035679998583825,
+        "displacement_z_m": 1.2707695356550808e-05,
+        "peak_lift_m": 0.002400305310567785,
+        "end_held": [],
+        "peak_held_lift_m": 0.000473137047267258,
+        "longest_hold_s": 0.0,
+        "settled_ticks": 0,
+        "placed": false,
+        "start_left_m": 0.32426462382953586,
+        "min_left_m": 0.0008810964458533406,
+        "end_left_m": 0.03171131477732146,
+        "start_right_m": 0.695966094611807,
+        "min_right_m": 0.6943470822171829,
+        "end_right_m": 0.6947429906505846,
+        "task": "extract",
+        "side": "left",
+        "shape": "pentagonal plug",
+        "touch": true,
+        "success": false
+      },
+      {
+        "variant": "bimanual-b601-dm",
+        "wrists": "native",
+        "steering_sha256": "02c803f652c649ef9517c259981273bb5a7f686b347d7a1465359f60a8ee0c9b",
+        "depth_alignment": true,
+        "adapter_sha256": "a647eed8620ea6c8003ea58f4cbb91cf9b8c9f36ccdfd4036c834a0b77cf8427",
+        "overhead": "native",
+        "embodiment_id": "02c1d900f114c14a64bcb97b8efc5ddb10f3771c6429456888f8eaf96b262804",
+        "seed": 207514815,
+        "scene_xml_sha256": "78d9ac0f9d1d2bcad6f0fbbb4545b1cd13c3a7f7f6060cae2aacd3ef6eafa96b",
+        "prompt": "With your right hand, carry the red object over the gray barrier to above the green circle.",
+        "server": "sx-steer-02c803f652c649ef9517c259981273bb5a7f686b347d7a1465359f60a8ee0c9b",
+        "checkpoint": "0e2b03e6a19cdfa0ba7eb0df8831ab181622934b37a345f7688bdf3a9bad6884",
+        "termination": "chunk_budget",
+        "chunks": 38,
+        "table_hit": false,
+        "other_motion_m": 0.00015294310049385196,
+        "motion_m": 0.12543071885228566,
+        "finger_touch": [
+          "right"
+        ],
+        "end_hold_s": {
+          "left": 0.0,
+          "right": 0.7916666666667904
+        },
+        "alignment_m": 0.04043506687028975,
+        "goal_xy": [
+          0.49403605221476715,
+          -0.1105335888511661
+        ],
+        "final_goal_xy_m": 0.1739144675377082,
+        "min_goal_xy_m": 0.17390865023049762,
+        "displacement_xy_m": 0.05139137608051532,
+        "displacement_z_m": 0.1144193676627876,
+        "peak_lift_m": 0.1144193676627876,
+        "end_held": [
+          "right"
+        ],
+        "peak_held_lift_m": 0.1144193676627876,
+        "longest_hold_s": 0.7916666666667904,
+        "settled_ticks": 0,
+        "placed": false,
+        "start_left_m": 0.7002151362314682,
+        "min_left_m": 0.6359182751607853,
+        "end_left_m": 0.6359182751607853,
+        "start_right_m": 0.35472462597132653,
+        "min_right_m": 0.00037986056283063327,
+        "end_right_m": 0.027938636350156663,
+        "task": "cross",
+        "side": "right",
+        "shape": "tapered spindle",
+        "touch": true,
+        "success": false
+      },
+      {
+        "variant": "bimanual-piper",
+        "wrists": "native",
+        "steering_sha256": "02c803f652c649ef9517c259981273bb5a7f686b347d7a1465359f60a8ee0c9b",
+        "depth_alignment": true,
+        "adapter_sha256": "a647eed8620ea6c8003ea58f4cbb91cf9b8c9f36ccdfd4036c834a0b77cf8427",
+        "overhead": "native",
+        "embodiment_id": "34d0dbfbf251115790196880254fe754ec67c38b24eb2c33c06299dacf5a9d27",
+        "seed": 207514815,
+        "scene_xml_sha256": "78d9ac0f9d1d2bcad6f0fbbb4545b1cd13c3a7f7f6060cae2aacd3ef6eafa96b",
+        "prompt": "With your right hand, carry the red object over the gray barrier to above the green circle.",
+        "server": "sx-steer-02c803f652c649ef9517c259981273bb5a7f686b347d7a1465359f60a8ee0c9b",
+        "checkpoint": "0e2b03e6a19cdfa0ba7eb0df8831ab181622934b37a345f7688bdf3a9bad6884",
+        "termination": "chunk_budget",
+        "chunks": 38,
+        "table_hit": false,
+        "other_motion_m": 0.00015294310049385196,
+        "motion_m": 0.23596868173806101,
+        "finger_touch": [
+          "right"
+        ],
+        "end_hold_s": {
+          "left": 0.0,
+          "right": 0.7866666666667896
+        },
+        "alignment_m": 0.07139720241150657,
+        "goal_xy": [
+          0.49403605221476715,
+          -0.1105335888511661
+        ],
+        "final_goal_xy_m": 0.03131099893798344,
+        "min_goal_xy_m": 0.02416249880929047,
+        "displacement_xy_m": 0.20236909745303094,
+        "displacement_z_m": 0.05478849486745119,
+        "peak_lift_m": 0.15872294020239064,
+        "end_held": [
+          "right"
+        ],
+        "peak_held_lift_m": 0.15885021778008512,
+        "longest_hold_s": 1.9483333333335189,
+        "settled_ticks": 0,
+        "placed": false,
+        "start_left_m": 0.7002154229639754,
+        "min_left_m": 0.4661215932616843,
+        "end_left_m": 0.49673216938606457,
+        "start_right_m": 0.3547241994621798,
+        "min_right_m": 0.005585970506288869,
+        "end_right_m": 0.009220223520204676,
+        "task": "cross",
+        "side": "right",
+        "shape": "tapered spindle",
+        "touch": true,
+        "success": true
+      },
+      {
+        "variant": "sentient-static-upper-body",
+        "wrists": "native",
+        "steering_sha256": "02c803f652c649ef9517c259981273bb5a7f686b347d7a1465359f60a8ee0c9b",
+        "depth_alignment": true,
+        "adapter_sha256": "a647eed8620ea6c8003ea58f4cbb91cf9b8c9f36ccdfd4036c834a0b77cf8427",
+        "overhead": "native",
+        "embodiment_id": "9343a4ec2e1a87dd796204a83c433754359c17c5f4bbf6abbc9bab644d29d8a0",
+        "seed": 207514815,
+        "scene_xml_sha256": "78d9ac0f9d1d2bcad6f0fbbb4545b1cd13c3a7f7f6060cae2aacd3ef6eafa96b",
+        "prompt": "With your right hand, carry the red object over the gray barrier to above the green circle.",
+        "server": "sx-steer-02c803f652c649ef9517c259981273bb5a7f686b347d7a1465359f60a8ee0c9b",
+        "checkpoint": "0e2b03e6a19cdfa0ba7eb0df8831ab181622934b37a345f7688bdf3a9bad6884",
+        "termination": "chunk_budget",
+        "chunks": 38,
+        "table_hit": false,
+        "other_motion_m": 0.00015294310049385196,
+        "motion_m": 0.2538486487009793,
+        "finger_touch": [
+          "right"
+        ],
+        "end_hold_s": {
+          "left": 0.0,
+          "right": 0.12666666666668647
+        },
+        "alignment_m": 0.043107277981850885,
+        "goal_xy": [
+          0.49403605221476715,
+          -0.1105335888511661
+        ],
+        "final_goal_xy_m": 0.040532182795815,
+        "min_goal_xy_m": 0.009140821279745791,
+        "displacement_xy_m": 0.2229909743894675,
+        "displacement_z_m": 0.07088142232205363,
+        "peak_lift_m": 0.18267245103596186,
+        "end_held": [
+          "right"
+        ],
+        "peak_held_lift_m": 0.18270170968214694,
+        "longest_hold_s": 2.9416666666669244,
+        "settled_ticks": 0,
+        "placed": false,
+        "start_left_m": 0.7002151888759368,
+        "min_left_m": 0.4438680553082078,
+        "end_left_m": 0.4672519740522069,
+        "start_right_m": 0.3547244987483827,
+        "min_right_m": 0.004610221831939636,
+        "end_right_m": 0.008733220976510718,
+        "task": "cross",
+        "side": "right",
+        "shape": "tapered spindle",
+        "touch": true,
+        "success": true
+      },
+      {
+        "variant": "bimanual-b601-dm",
+        "wrists": "native",
+        "steering_sha256": "02c803f652c649ef9517c259981273bb5a7f686b347d7a1465359f60a8ee0c9b",
+        "depth_alignment": true,
+        "adapter_sha256": "a647eed8620ea6c8003ea58f4cbb91cf9b8c9f36ccdfd4036c834a0b77cf8427",
+        "overhead": "native",
+        "embodiment_id": "02c1d900f114c14a64bcb97b8efc5ddb10f3771c6429456888f8eaf96b262804",
+        "seed": 207514816,
+        "scene_xml_sha256": "aa767a0d5374db040f8bf4a74a297b9b30cb1fc9cf4838a21fde317c374ceee3",
+        "prompt": "Use your left hand to put the orange object in the green tray. Release it and lift your hand away.",
+        "server": "sx-steer-02c803f652c649ef9517c259981273bb5a7f686b347d7a1465359f60a8ee0c9b",
+        "checkpoint": "0e2b03e6a19cdfa0ba7eb0df8831ab181622934b37a345f7688bdf3a9bad6884",
+        "termination": "chunk_budget",
+        "chunks": 50,
+        "table_hit": false,
+        "other_motion_m": 0.00015294310049385196,
+        "motion_m": 0.22773514955022633,
+        "finger_touch": [
+          "left"
+        ],
+        "end_hold_s": {
+          "left": 0.0,
+          "right": 0.0
+        },
+        "alignment_m": 0.044999999999999984,
+        "goal_xy": [
+          0.4686464336212509,
+          0.140766628530253
+        ],
+        "final_goal_xy_m": 0.03760169374584716,
+        "min_goal_xy_m": 0.0017847346165995625,
+        "displacement_xy_m": 0.21284543014589005,
+        "displacement_z_m": 0.0007777955642378487,
+        "peak_lift_m": 0.15138179587125233,
+        "end_held": [],
+        "peak_held_lift_m": 0.15257671759974645,
+        "longest_hold_s": 2.5533333333334296,
+        "settled_ticks": 0,
+        "placed": false,
+        "start_left_m": 0.32735815205345786,
+        "min_left_m": 0.0009631436423362204,
+        "end_left_m": 0.03081031469932056,
+        "start_right_m": 0.7240720532323497,
+        "min_right_m": 0.5090058249550631,
+        "end_right_m": 0.5556480069230603,
+        "task": "deposit",
+        "side": "left",
+        "shape": "flared insert",
+        "touch": true,
+        "success": false
+      },
+      {
+        "variant": "bimanual-piper",
+        "wrists": "native",
+        "steering_sha256": "02c803f652c649ef9517c259981273bb5a7f686b347d7a1465359f60a8ee0c9b",
+        "depth_alignment": true,
+        "adapter_sha256": "a647eed8620ea6c8003ea58f4cbb91cf9b8c9f36ccdfd4036c834a0b77cf8427",
+        "overhead": "native",
+        "embodiment_id": "34d0dbfbf251115790196880254fe754ec67c38b24eb2c33c06299dacf5a9d27",
+        "seed": 207514816,
+        "scene_xml_sha256": "aa767a0d5374db040f8bf4a74a297b9b30cb1fc9cf4838a21fde317c374ceee3",
+        "prompt": "Use your left hand to put the orange object in the green tray. Release it and lift your hand away.",
+        "server": "sx-steer-02c803f652c649ef9517c259981273bb5a7f686b347d7a1465359f60a8ee0c9b",
+        "checkpoint": "0e2b03e6a19cdfa0ba7eb0df8831ab181622934b37a345f7688bdf3a9bad6884",
+        "termination": "chunk_budget",
+        "chunks": 50,
+        "table_hit": false,
+        "other_motion_m": 0.00015294310049385196,
+        "motion_m": 0.23244692818913004,
+        "finger_touch": [
+          "left"
+        ],
+        "end_hold_s": {
+          "left": 2.7650000000004322,
+          "right": 0.0
+        },
+        "alignment_m": 0.058015833964934434,
+        "goal_xy": [
+          0.4686464336212509,
+          0.140766628530253
+        ],
+        "final_goal_xy_m": 0.004012131453412478,
+        "min_goal_xy_m": 0.0031508790833912784,
+        "displacement_xy_m": 0.20035161231518586,
+        "displacement_z_m": 0.07204229236546467,
+        "peak_lift_m": 0.1571551712815007,
+        "end_held": [
+          "left"
+        ],
+        "peak_held_lift_m": 0.15727470569894275,
+        "longest_hold_s": 2.7650000000004322,
+        "settled_ticks": 0,
+        "placed": false,
+        "start_left_m": 0.3273581534596277,
+        "min_left_m": 0.003462078920835334,
+        "end_left_m": 0.0035763551296091045,
+        "start_right_m": 0.7240657270000925,
+        "min_right_m": 0.5176131932497301,
+        "end_right_m": 0.5213845283224265,
+        "task": "deposit",
+        "side": "left",
+        "shape": "flared insert",
+        "touch": true,
+        "success": false
+      },
+      {
+        "variant": "sentient-static-upper-body",
+        "wrists": "native",
+        "steering_sha256": "02c803f652c649ef9517c259981273bb5a7f686b347d7a1465359f60a8ee0c9b",
+        "depth_alignment": true,
+        "adapter_sha256": "a647eed8620ea6c8003ea58f4cbb91cf9b8c9f36ccdfd4036c834a0b77cf8427",
+        "overhead": "native",
+        "embodiment_id": "9343a4ec2e1a87dd796204a83c433754359c17c5f4bbf6abbc9bab644d29d8a0",
+        "seed": 207514816,
+        "scene_xml_sha256": "aa767a0d5374db040f8bf4a74a297b9b30cb1fc9cf4838a21fde317c374ceee3",
+        "prompt": "Use your left hand to put the orange object in the green tray. Release it and lift your hand away.",
+        "server": "sx-steer-02c803f652c649ef9517c259981273bb5a7f686b347d7a1465359f60a8ee0c9b",
+        "checkpoint": "0e2b03e6a19cdfa0ba7eb0df8831ab181622934b37a345f7688bdf3a9bad6884",
+        "termination": "chunk_budget",
+        "chunks": 50,
+        "table_hit": false,
+        "other_motion_m": 0.00015294310049385196,
+        "motion_m": 0.2447063321076247,
+        "finger_touch": [
+          "left"
+        ],
+        "end_hold_s": {
+          "left": 0.0,
+          "right": 0.0
+        },
+        "alignment_m": 0.044999999999999984,
+        "goal_xy": [
+          0.4686464336212509,
+          0.140766628530253
+        ],
+        "final_goal_xy_m": 0.05357853320583287,
+        "min_goal_xy_m": 0.005104516874233302,
+        "displacement_xy_m": 0.24083506018658063,
+        "displacement_z_m": -0.012059364108643722,
+        "peak_lift_m": 0.16426515527865426,
+        "end_held": [],
+        "peak_held_lift_m": 0.16428166199252636,
+        "longest_hold_s": 3.4966666666668638,
+        "settled_ticks": 0,
+        "placed": false,
+        "start_left_m": 0.3273581493096676,
+        "min_left_m": 0.002090079007306782,
+        "end_left_m": 0.3397592279126608,
+        "start_right_m": 0.7240719947202359,
+        "min_right_m": 0.5113725475897687,
+        "end_right_m": 0.5312074127233778,
+        "task": "deposit",
+        "side": "left",
+        "shape": "flared insert",
+        "touch": true,
+        "success": false
+      }
+    ]
+  }
+}

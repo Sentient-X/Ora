@@ -166,7 +166,8 @@ contact sensors, text parsing or fitted action heads feed that controller.
    143 mm and uses the central 95 mm. The static hands use equal opposing
    angular excursions with a nominal 100 mm lever. Their linear closure
    fraction approximates pad travel. PiPER saturates at 70 mm and reports
-   0.263 closure there. A predicted 0.263 no longer starts squeezing early.
+   0.263 closure there. The direct jaw mapping keeps a command of 0.263 open. The optional
+   contact pressure assistance below can override this.
 3. The position controller interpolates 30 Hz target knots at 600 Hz.
    The follower constraint uses a 4 ms time constant. Servo gains and
    finger armatures are simulation assumptions. There are no measured motor
@@ -193,7 +194,7 @@ contact sensors, text parsing or fitted action heads feed that controller.
 
 ### What the policy sees
 
-The native evaluation client calls `station.views(canonical=True)`.
+By default, the native evaluation client calls `station.views(canonical=True)`.
 `ReferenceViews` uses the measured openings to render YAM fingertips in
 the two wrist images. For the overhead view it solves YAM joint angles
 from the two measured poses. The native and virtual arms share the same
@@ -207,6 +208,209 @@ simulator can render the table behind an occluding native arm or head.
 A physical camera would need another way to recover those pixels.
 When enabled, alignment uses the unmodified native depth image.
 Calling `station.views()` returns the three native RGB images.
+
+### Visual activation steering
+
+The optional [steering weights](../envs/sx-sim/steering-v1.npz) adapt
+three native RGB views to frozen Ora. At inference there is no virtual
+arm, segmentation mask or object pose in this visual path. The usual
+measured-anchor conversion still runs. The separate contact adapter can
+also run on the station with its initial depth image.
+
+**Which distribution?** We can render the same simulated pose twice,
+once with the target body and once with the YAM reference above. We use
+the latter as a proxy for how the training embodiment looks. We have
+no measurement of the original training corpus distribution. This
+experiment isolates the appearance gap left after aligning camera
+geometry and grasp frames.
+
+Ora merges each camera into a 14 by 19 grid of 4096-dimensional visual
+tokens. For token `h`, the server applies
+
+```text
+h' = h + (h @ down + bias[body, camera, position]) @ up
+```
+
+The shared matrices and body-specific offsets have 508,128 parameters
+at rank 48. Reduced-rank ridge regression fits the YAM minus native
+residual with a regularized positional intercept. Only image pairs
+enter the regression. There are no instructions, actions, rewards or
+task labels in the loss. The hook applies at the final vision merger
+on observation turns. The policy, text decoder and action codec stay
+frozen. No LoRA weights are merged into the checkpoint.
+
+#### Run with native views
+
+On the model host, use the policy environment from [setup](#run-the-policy).
+Start a fresh server on loopback.
+
+```bash
+.venv-policy/bin/python -m scripts.eval.serve_sx_sim --checkpoint .cache/models/policy \
+  --steering envs/sx-sim/steering-v1.npz --port 18407
+```
+
+Forward the port with `ssh -N -L 127.0.0.1:18407:127.0.0.1:18407 dgx` when
+using the Spark. From a separate station terminal, run any instruction.
+
+```bash
+mkdir -p .cache/native
+.venv-sx/bin/python -m scripts.eval.sx_native --variant bimanual-piper \
+  --model ws://127.0.0.1:18407 --steering envs/sx-sim/steering-v1.npz \
+  --prompt 'Raise the left gripper.' --seed 42 --output .cache/native/piper-steered.jsonl
+```
+
+The client checks the steering digest against the session. The server
+checks the policy digest, three-camera layout and registered body ID.
+For a control, start a plain server without steering and replace the
+client's `--steering PATH` with `--native-views`. Omitting both options
+selects the earlier YAM renderer. The same options work with
+`scripts.eval.sx_transfer_suite`. Use separate output directories
+and the same `--adapter`, scene, prompt, seed and horizon in both runs.
+
+#### Refit and probe
+
+On the simulation host generate paired poses in a fresh directory.
+A pose is kept only when both virtual arms can track the grasp frames.
+The fit uses boxes. The held-out split uses cylinders and a different
+random stream. Each body uses the same two generator seeds.
+
+```bash
+for v in bimanual-b601-dm bimanual-piper sentient-static-upper-body; do
+  .venv-sx/bin/python -m scripts.eval.sx_pair_views pairs/fit --variant "$v" --seed 823411 --count 24
+  .venv-sx/bin/python -m scripts.eval.sx_pair_views pairs/test --variant "$v" --seed 960502 --count 8 --test
+done
+```
+
+Copy `pairs/fit` and `pairs/test` to the model host. Run from the same
+revision on CUDA. Keep the activation cache with its input manifest.
+
+```bash
+.venv-policy/bin/python -m scripts.eval.sx_steer_fit pairs --checkpoint .cache/models/policy --rank 48
+.venv-policy/bin/python -m scripts.eval.sx_steer_probe pairs --checkpoint .cache/models/policy
+```
+
+The fit writes `pairs/steering.npz` and a [receipt](../envs/sx-sim/steering-v1.json)
+recording the split, hashes and visual errors. Use the same NPZ bytes on
+both hosts. The probe writes individual scores and `pairs/metrics.json`.
+It compares Ora's next-action distributions with the same brief assistant
+reply, measured state and previous greedy YAM tokens. Each of the five
+action slots is scored before sampling. KL is measured from YAM to
+the candidate in nats at unit temperature. The prompt set covers lifting
+a hand, opening and withdrawing, reaching and picking with either hand.
+
+| Body | Visual MSE reduction | Native KL | Steered KL | Top token matches out of 40 |
+| --- | ---: | ---: | ---: | ---: |
+| B601-DM | 54.0% | 0.618 | 0.192 | 16 → 21 |
+| PiPER | 52.4% | 0.978 | 0.287 | 13 → 21 |
+| Static upper body | 60.4% | 1.055 | 0.388 | 12 → 23 |
+
+An ablation on the same held-out pairs helps explain the choice of
+steering map. Adding the mean training difference per robot reduced
+visual MSE by only 2.3–5.3%. A mean per robot and camera reached
+4.6–6.9%. Keeping a separate mean at each patch reached 39.0–41.9%.
+The learned input-dependent term alone reached 44.2–56.4%. Combining
+it with the fitted positional offsets gave the results in the table.
+These ablations measure visual error only.
+
+On the GB10, mean KL fell from 0.884 to 0.289 across 24 held-out poses.
+23 poses improved. The most likely token agreed in 65/120 slots, up
+from 41/120. Refeeding the YAM prefix on the first pose per body
+preserved 15/15 top tokens with less than 0.002 nats divergence per slot.
+These are conditional action comparisons. They do not measure physical
+task completion or preservation of all language capabilities.
+
+#### Action alignment during motion
+
+We sampled two states from each of the 18 earlier YAM fixture recordings
+at `1cd676b`, one at reset and one after 18 chunks (3 s). We rendered both
+camera sets at the measured poses and used each original instruction.
+The probe received a snapshot with a common text and action prefix,
+without the original episode history. These scenes were excluded from
+the visual fit. Their performance was already known from the earlier runs.
+
+| Samples | Native KL | Steered KL | Top token matches | Poses closer |
+| --- | ---: | ---: | ---: | ---: |
+| Reset | 1.571 | 0.383 | 24 → 55 of 90 | 17/18 |
+| After 3 s | 1.026 | 0.594 | 39 → 51 of 90 | 16/18 |
+| Overall | 1.299 | 0.489 | 63 → 106 of 180 | 33/36 |
+
+KL fell 48.9% on extraction, 63.8% on crossing and 70.6% on deposit.
+The per-body reductions were 83.1% for B601-DM, 55.4% for PiPER
+and 37.0% for static. The remaining gap is larger after motion.
+The 36 poses are correlated. A closer distribution can still favor
+a command that fails at the destination robot.
+
+#### Matched extraction on the Spark
+
+We reran the first scene of the earlier fixture series, seed 163485497,
+with free reasoning and action decoding. The three conditions shared the
+scene XML, instruction, initial grasp state, contact-v2 weights, sampling
+seed and policy checkpoint. The earlier YAM run was at `1cd676b`.
+A pass requires sustained bilateral contact on the requested hand more
+than 50 mm above the start for the final 0.5 s, with no table strike
+or disqualifying distractor motion.
+
+| Input | B601-DM at 5 s | PiPER at 5 s | Static at 5 s | By 10 s |
+| --- | --- | --- | --- | ---: |
+| YAM reference | Miss | Miss | Miss | 2/3 |
+| Native | Miss | Miss | Miss | Unmeasured |
+| Native with steering | Pass | Miss | Pass | 3/3 |
+
+The native B601 lifted 209 mm, then opened and dropped the plug. With
+steering it was holding the object 176 mm up at the deadline. The static
+upper body held it 227 mm up. PiPER had reached only 7 mm of held lift
+by the deadline. At ten seconds PiPER had held above threshold for 4.41 s.
+This is a repeated single scene and the native control ran only to five
+seconds. It cannot establish a general success rate.
+
+#### Fresh fixture seeds at `e4985f1`
+
+We fixed the candidate before drawing a new starting seed and scored
+each episode at the original deadline. The three fixture families and
+object types were used previously. Neither the steering fit nor the
+contact fit uses the evaluation scenes. Use the same arguments with
+`--replay` for an offline audit of the recorded actions.
+
+```bash
+.venv-sx/bin/python -m scripts.eval.sx_transfer_suite .cache/steered-fixtures \
+  --unseen --seed 207514814 --require-wins 5 --model ws://127.0.0.1:18407 \
+  --steering envs/sx-sim/steering-v1.npz --adapter envs/sx-sim/contact-v2.npz
+```
+
+The six-scene design needs at least five wins per robot. A second miss
+on any robot makes that impossible. The suite completes the current
+scene across all bodies, records the partial results and stops. The
+first three scenes used seeds 207514814–207514816. The remaining
+three were never scored.
+
+| Body | Extraction | Crossing | Deposit | Completed trials |
+| --- | --- | --- | --- | ---: |
+| B601-DM | Pass | Miss | Miss | 1/3 |
+| PiPER | Miss | Pass | Miss | 1/3 |
+| Static upper body | Miss | Pass | Miss | 1/3 |
+
+The partial cohort scored **3/9**, one pass per robot. No robot hit
+the table or moved the distractor by 10 mm. This candidate cannot reach
+the 80% target. The [machine-readable results](../envs/sx-sim/steering-v1-results.json)
+separate visual and action alignment, the matched scene and fresh trials.
+
+B601 lifted the spindle but ended 174 mm from the crossing goal.
+On deposit it reached within 2 mm of the target. It was 15 mm from
+center at the last held sample (8 s) and 38 mm away at 8.33 s. Its hand had yet to clear
+the insert and the insert was moving. It earned zero settled samples.
+The late release cannot satisfy the required 15 consecutive samples.
+PiPER ended 4 mm from center still holding the insert. The static
+upper body released and withdrew, but the insert settled 54 mm from
+center, outside the 40 mm tolerance.
+
+On PiPER the fully open 70 mm span corresponds to 0.263 on Ora's
+95 mm scale. During extraction at chunk 8, the predicted left closure
+ranged from 0.143 to 0.161. The separate contact adapter's pressure
+assistance engaged, and the measured closure reached 0.564. Suppressing
+pressure below the realizable closure threshold in an offline replay kept closure
+at 0.263 at the first divergence. Later commands depend on the original
+observations. A new closed-loop comparison is needed before changing
+that controller. Visual steering alone leaves this interaction unresolved.
 
 ### Learned embodiment adapter
 

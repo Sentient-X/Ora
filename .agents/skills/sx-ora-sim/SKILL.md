@@ -349,3 +349,57 @@ replay comparison. With the unpacked archive at `.cache/sx/learn`, run
 The separate development comparison needs the previous round4 recordings
 in `.cache/sx/adapt/round4`. Run `refresh.py round4 control` and
 `refresh.py round4 refresh` with the same interpreter and import path.
+
+## Steer the frozen visual stream on the Spark
+
+Use [the paired-camera procedure](../../../docs/sx-sim.md#visual-activation-steering)
+with the three SX registry IDs, the ABC measured-anchor interface and
+checkpoint SHA starting `0e2b03e6`. The released NPZ starts with SHA
+`02c803f6`. Keep port 18407 on loopback and use a Tailscale SSH forward.
+The commands below use the Spark's existing environment. The station
+uses `.venv-sx`. The GPU host needs no SX meshes.
+
+1. For a refit, use `scripts.eval.sx_pair_views` to generate 24 boxes per
+   body at seed 823411 and 8 held-out cylinder poses per body at 960502.
+   Transfer only the paired files. Keep the splits separate before any
+   solve. Run in a fresh root and never point the fitter at replay frames.
+2. In the Spark checkout run the following commands for a fresh fit.
+   Expect 72 training and 24 test files. Captured pairs have shape
+   `(2, 3, 266, 4096)`. The published fit used rank 48. Its mean conditional
+   action KL fell from 0.884 to 0.289 nats. The first-pose numerical
+   controls preserved 15/15 top tokens on YAM refeed.
+
+   ```bash
+   .venv/bin/python -m scripts.eval.sx_steer_fit pairs --checkpoint models/policy --rank 48
+   .venv/bin/python -m scripts.eval.sx_steer_probe pairs --checkpoint models/policy
+   ```
+
+3. Use `--steering envs/sx-sim/steering-v1.npz` on **both**
+   `serve_sx_sim` and `sx_native` to use the released calibration.
+   Check the JSONL header for native wrists, native overhead, the
+   matching steering SHA and the expected contact SHA. For a control
+   use a plain server and `--native-views` on the client. The normal
+   client without either option renders YAM. Use the same contact
+   adapter, seed, scene and prompt in all three arms of the comparison.
+   Stop on a hash mismatch, incomplete log or changed camera layout.
+
+| Observation | Cause | Action |
+| --- | --- | --- |
+| Some virtual overhead frames contain the target robot | A single YAM IK solve can fail to reach a distant pose. | Warm-start another solve on the same state and discard the pose if tracking still fails. Check the fallback counter before saving. |
+| A constant offset barely changes visual error | Averaging across camera and patch removed spatial structure. One vector per body reduced MSE by 2–5%. | Keep the matched patch layout and input-dependent residual. The full map reduced MSE by 52–60%. |
+| Action KL looks low with a shared prefix | Each comparison fixes the reasoning and previous YAM tokens. | Test free decoding in the closed loop, audit contacts at the deadline and count late recoveries separately. |
+
+At `e4985f1` the combined playground suite with Torch and SX installed
+passed 104 tests. On 163485497 the unsteered native and earlier YAM views
+both scored 0/3 at 5 s. Steering scored 2/3, then 3/3 with 10 s allowed.
+The first two fresh scenes each left at least one miss. The third made
+five wins impossible on every body. The suite printed
+`UNREACHABLE 5 of 6 bimanual-b601-dm bimanual-piper sentient-static-upper-body`.
+Use the [fresh run command](../../../docs/sx-sim.md#fresh-fixture-seeds-at-e4985f1)
+with the same `--require-wins 5` when replaying. The partial result is 3/9.
+Never count the unused scenes or combine the matched comparison with that run.
+
+| Failure | Cause or evidence | Action |
+| --- | --- | --- |
+| PiPER squeezed on a 0.143–0.161 command | The 0.08 pressure threshold can precede the physically open limit of 0.263. On 207514814, chunk 8 reached 0.564. | Inspect the command and measured aperture together. The archive's `aperture.py` reproduced 0.263 without the below-limit pressure on the first divergent chunk. Later replay commands are stale. |
+| All three deposits failed despite passing close to the target | B601 released late, PiPER was still holding and the static item settled 54 mm off center. | Inspect unsupported bilateral lift, release time, final clearance and settled ticks. Keep the deadline and the 40 mm limit fixed. |
