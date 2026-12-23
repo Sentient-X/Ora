@@ -95,3 +95,20 @@ def test_learned_replay_refuses_missing_weights(tmp_path):
         assert audit(f, scene, adapter=WEIGHTS)["summary"]["adapter_sha256"] == header["adapter_sha256"]
     finally:
         sim.close()
+
+
+@pytest.mark.parametrize("variant", MOUNTS)
+def test_partial_grip_needs_sustained_overlap_and_releases(variant):
+    model = Response(WEIGHTS, variant, resolve(variant).id)
+    at = np.array([0.45, 0.31, 0.788])
+    control = ContactProjection(0.75, np.array([[0.45, 0.31, 0.81, 0.044]]), model)
+    for pos in (at + [0.020, 0, 0], at + [0, 0, 0.023]):
+        for _ in range(8):
+            assert control._pressure(0, 0, pos, 0.23) == 0.23
+    for _ in range(6):
+        assert control._pressure(0, 0, at, 0.23) == 0.23
+    assert control._pressure(0, 0, at, 0.23) == pytest.approx(control.solutions[0][-1])
+    assert control._pressure(1, None, at, 0.23) == 0.23
+    assert control._pressure(0, None, at, 1.0) == 1.0
+    assert control._pressure(0, None, at, 0.4) == 0.4
+    assert control._pressure(0, None, at, 0.0) == 0.0

@@ -107,8 +107,33 @@ class ContactProjection(Clearance):
         self.engagements = 0
         self.peak_angle = 0.0
         self.peak_grip = 0.0
+        self.dwell = np.zeros(2, dtype=int)
+        self.overlap = np.zeros(2)
+        self.squeeze = np.zeros(2)
+        self.previous = np.zeros(2)
+
+    def _pressure(self, i, patch, position, command):
+        # Partial close commands can leave a gap wider than the stock.
+        # Require a sustained, centered approach before using the predicted
+        # loaded squeeze. Keep the response continuous in the overlap.
+        weight = 0.0
+        if patch is not None:
+            center = self.patches[patch]
+            distance = np.linalg.norm(position[:2] - center[:2])
+            depth = center[2] - position[2]
+            weight = np.clip((0.016 - distance) / 0.008, 0, 1) * np.clip((depth - 0.004) / 0.008, 0, 1)
+        self.dwell[i] = self.dwell[i] + 1 if weight > 0.2 and command > 0.08 else 0
+        if self.dwell[i] >= 7:
+            self.overlap[i] = max(self.overlap[i], weight)
+            self.squeeze[i] = self.solutions[patch][-1]
+        if command <= 0.08 or self.previous[i] >= 0.5 > command:
+            self.overlap[i] = 0
+        self.previous[i] = command
+        gain = np.clip((command - 0.08) / 0.145, 0, 1)
+        return command + self.overlap[i] * gain * max(0, self.squeeze[i] - command)
 
     def project(self, i, ref, row, rotation, xyz):
+        prior_patch = self.active[i]
         grip = row[9]
         down = -rotation[2, 2]
         offset = np.zeros(3)
@@ -159,6 +184,8 @@ class ContactProjection(Clearance):
         target = xyz + self.offset[i]
         if -orient[2, 2] > 0.6:
             target[2] = max(target[2], self.lower_bound(orient, grip))
+        patch = self.active[i] if prior_patch is None else prior_patch
+        grip = max(grip, self._pressure(i, patch, target, row[9]))
         self.peak = max(self.peak, float(np.linalg.norm(target - xyz)))
         self.peak_angle = max(self.peak_angle, float(np.linalg.norm(self.turn[i])))
         self.peak_grip = max(self.peak_grip, float(abs(grip - row[9])))
