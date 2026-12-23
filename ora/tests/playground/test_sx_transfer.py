@@ -7,7 +7,7 @@ pytest.importorskip("sx_embodiments")
 pytest.importorskip("sx_geometry")
 mj = pytest.importorskip("mujoco", minversion="3.11")
 
-from ora.playground.stations.sx_body import MOUNTS, SIDES, STATIC  # noqa: E402
+from ora.playground.stations.sx_body import MOUNTS, PIPER, SIDES, STATIC  # noqa: E402
 from ora.playground.stations.sx_sim import WORKSPACE, Station  # noqa: E402
 from ora.robot.poses import HOME_Q  # noqa: E402
 from serving.sglang.omni_yam.kinematics import STATION_MJCF, package_root  # noqa: E402
@@ -38,7 +38,7 @@ def test_reference_home_and_cameras(cell):
         ref = data.site(f"{side}_grasp_site")
         np.testing.assert_allclose(row[:3], ref.xpos, atol=0.0001)
         np.testing.assert_allclose(row[3:9], ref.xmat.reshape(3, 3).T[:2].ravel(), atol=0.0003)
-        assert row[9] == 0
+        assert row[9] == pytest.approx(1 - 70 / 95 if cell.variant == PIPER else 0)
     for cam in ("top", *SIDES):
         np.testing.assert_allclose(cell.data.cam(cam).xpos, data.cam(cam).xpos, atol=0.00015)
         np.testing.assert_allclose(cell.data.cam(cam).xmat, data.cam(cam).xmat, atol=0.0003)
@@ -97,3 +97,48 @@ def test_new_scene_requires_no_controller_change(cell):
         assert other.data.body("scene/cylinder").xpos[2] == pytest.approx(0.79, abs=0.001)
     finally:
         other.close()
+
+
+def test_policy_aperture_matches_jaw_travel(cell):
+    layout = cell.layout
+    for jaw in layout.jaws:
+        q = layout.home.copy()
+        for closure in (0.0, 0.25, 0.55, 1.0):
+            q[jaw] = layout.fingers(jaw, closure)
+            if cell.variant != STATIC:
+                maximum = 0.070 if cell.variant == PIPER else 0.143
+                assert 2 * q[jaw[0]] == pytest.approx(min(maximum, 0.095 * (1 - closure)))
+            else:
+                np.testing.assert_allclose(q[jaw[0]], -q[jaw[1]])
+            assert layout.closure(q, jaw) == pytest.approx(max(closure, layout.min_closure))
+
+
+def test_local_assistance_needs_a_nearby_open_descent():
+    from scipy.spatial.transform import Rotation
+
+    from ora.playground.stations.sx_clearance import Clearance
+
+    down = Rotation.from_rotvec([np.pi, 0, 0]).as_matrix()
+    servo = Clearance(0.75, np.array([[0.48, 0.30, 0.81]]))
+    ref = np.zeros(10)
+    req = np.zeros(10)
+    above = np.array([0.45, 0.3, 0.81])
+    np.testing.assert_array_equal(servo.adjust(0, ref, req, down, above), above)
+    req[2] = -0.01
+    far = above + [0.2, 0, 0]
+    np.testing.assert_array_equal(servo.adjust(0, ref, req, down, far), far)
+    adjusted = servo.adjust(0, ref, req, down, above)
+    np.testing.assert_allclose(adjusted, [0.48, 0.30, 0.794])
+    req[9] = 0.95
+    np.testing.assert_array_equal(servo.adjust(0, ref, req, down, above), above)
+    assert servo.adjust(1, ref, req, down, np.array([0.45, 0.3, 0.74]))[2] > 0.76
+
+
+def test_depth_uses_measured_surface_without_goal_or_color(cell):
+    cell.reset(54)
+    zeros = np.tile([0.0, 0, 0, 1, 0, 0, 0, 1, 0, 0] * 2, (5, 1))
+    cell.execute(zeros, cell.capture_state(), lambda: None)
+    patches = cell.clearance.patches
+    assert np.min(np.linalg.norm(patches - [[0.435, 0.41167, 0.794]], axis=1)) < 0.003
+    assert np.min(np.linalg.norm(patches[:, :2] - cell.goal[:2], axis=1)) > 0.04
+    assert cell.clearance.peak == 0

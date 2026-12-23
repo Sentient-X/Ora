@@ -201,6 +201,9 @@ outputs/
 results/
 benchmark_results/
 
+# MuJoCo renderer warnings
+MUJOCO_LOG.TXT
+
 # NFS and desktop temporary files
 .nfs*
 .DS_Store

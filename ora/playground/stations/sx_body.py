@@ -16,6 +16,7 @@ SIDES = ("left", "right")
 PIPER = "bimanual-piper"
 STATIC = "sentient-static-upper-body"
 B601 = "bimanual-b601-dm"
+YAM_SPAN_M = 0.095
 
 
 @dataclass(frozen=True)
@@ -28,6 +29,9 @@ class Mount:
     right: tuple[float, ...]
     height: float = 0.0
     table_edge: float = -0.1
+    # Offset of the YAM-equivalent grasp point along the native approach axis.
+    depth: float = 0.0
+    aperture: float | None = None
 
 
 # Offline IK solutions for the two grasp sites of Ora's YAM at HOME_Q.
@@ -36,23 +40,29 @@ MOUNTS = {
     B601: Mount(
         0.185,
         1,
-        (-1.131251, -1.135603, -1.106372, 0.464665, -1.196648, -0.737119),
-        (1.327696, -1.035851, -1.110090, 0.515265, 1.230299, 0.825609),
+        (-1.0897258, -1.1388231, -1.0883724, 0.3981167, -1.1596727, -0.6880428),
+        (1.2797355, -1.0361587, -1.089265, 0.4432934, 1.1864399, 0.7712292),
+        depth=-0.010,
+        aperture=0.143,
     ),
     PIPER: Mount(
         0.185,
         -1,
-        (-0.134371, 0.808835, -0.775518, 0.807991, 0.331137, -1.095207),
-        (-0.097982, 0.639421, -0.800220, 0.405841, 0.423898, 0.009957),
+        (-0.2134534, 0.7342762, -0.7682315, 0.8273551, 0.4346841, -1.1085517),
+        (-0.3399935, 0.571177, -0.8057868, 0.747213, 0.6142396, -0.3024093),
+        depth=0.0208,
+        aperture=0.070,
     ),
     # The clamped torso sits on a lower support behind the working surface.
     STATIC: Mount(
         0.0,
         -1,
-        (-1.396328, 0.684714, -0.206434, -0.107287, -0.383299, -1.628044, 0.318415),
-        (1.346693, -1.135495, -0.025412, 0.017694, 1.028098, 1.485248, -0.641764),
+        (-1.4001023, 0.6759659, -0.1982063, -0.1580528, -0.3746405, -1.5794811, 0.307532),
+        (1.3570759, -1.1101416, -0.0476255, 0.0537395, 1.0051401, 1.4573855, -0.6255855),
         height=-0.20,
         table_edge=0.16,
+        depth=-0.010,
+        aperture=0.174,
     ),
 }
 
@@ -103,6 +113,8 @@ class Layout:
         self.jaws = groups(ChannelKind.GRIPPER)
         self.opened = self.hi.copy()
         self.closed = self.lo.copy()
+        # Report unreachable openings honestly in YAM units.
+        self.min_closure = 0.0 if mount.aperture is None else max(0.0, 1.0 - mount.aperture / YAM_SPAN_M)
         for arm, jaw, home in zip(self.arms, self.jaws, (mount.left, mount.right), strict=True):
             if len(home) != len(arm) or not len(jaw):
                 raise ValueError("unresolved arm or jaw layout")
@@ -111,15 +123,24 @@ class Layout:
                 # Two independent revolute fingers, with opposite signed excursions.
                 self.opened[jaw] = np.where(abs(self.lo[jaw]) > abs(self.hi[jaw]), self.lo[jaw], self.hi[jaw])
                 self.closed[jaw] = 0
+            if mount.aperture is not None:
+                # Clip the policy opening to the physical travel. The rotatable
+                # fingers are symmetric for equal angles about the closed pose.
+                if robot.name == STATIC:
+                    self.opened[jaw] = np.sign(self.opened[jaw]) * np.arcsin(YAM_SPAN_M / 0.2)
+                else:
+                    self.opened[jaw] *= min(1, YAM_SPAN_M / mount.aperture)
             self.home[jaw] = self.opened[jaw]
         if np.any(self.home < self.lo) or np.any(self.home > self.hi):
             raise ValueError(f"{robot.name} home is outside joint limits")
 
     def closure(self, native, jaw):
-        return np.clip(((native[jaw] - self.opened[jaw]) / (self.closed[jaw] - self.opened[jaw])).mean(), 0, 1)
+        travel = ((native[jaw] - self.opened[jaw]) / (self.closed[jaw] - self.opened[jaw])).mean()
+        return self.min_closure + (1 - self.min_closure) * np.clip(travel, 0, 1)
 
     def fingers(self, jaw, closure):
-        return self.opened[jaw] + closure * (self.closed[jaw] - self.opened[jaw])
+        travel = max(0, closure - self.min_closure) / (1 - self.min_closure)
+        return self.opened[jaw] + travel * (self.closed[jaw] - self.opened[jaw])
 
 
 class Transfer:
@@ -173,7 +194,7 @@ class Transfer:
             damping=0.01,
         )
 
-    def targets(self, actions, anchor, measured):
+    def targets(self, actions, anchor, measured, clearance=None):
         chunk = np.asarray(actions, dtype=np.float64)
         if chunk.shape != (5, 20) or not np.isfinite(chunk).all():
             raise ValueError("expected five finite 20D Ora actions")
@@ -190,7 +211,11 @@ class Transfer:
             goals = []
             target = self.layout.home.copy()
             for i, (ref, delta) in enumerate(zip(base, row, strict=True)):
-                goal = Pose6D(ref[:3] + delta[:3], rotation(delta[3:9], "action") @ rotation(ref[3:9], "state"))
+                orient = rotation(delta[3:9], "action") @ rotation(ref[3:9], "state")
+                xyz = ref[:3] + delta[:3]
+                if clearance is not None:
+                    xyz = clearance.adjust(i, ref, delta, orient, xyz)
+                goal = Pose6D(xyz, orient)
                 goals.append(goal.to_pose())
                 result = self._solve(i, goals[-1])
                 residuals.append(result)

@@ -113,9 +113,9 @@ and default object placement. A supplied XML defines its own initial poses.
   These are virtual cameras. Matching the poses leaves visible differences
   in the arms, jaws and occlusions.
 - **Action** — `Transfer.encode` reads the measured left and right hand
-  poses and normalized closures. `Transfer.targets` consumes only the
-  five native action rows, their measured anchor and the current robot
-  coordinates. It uses world translation deltas, left-multiplied rotation
+  poses and normalized closures. `Transfer.targets` consumes the
+  five native action rows, their measured anchor, the current robot
+  coordinates and the local depth correction described below. It uses world translation deltas, left-multiplied rotation
   deltas and joint-limited IK. The next observation is taken at the start
   of execution of the preceding chunk, as in ABC lockstep. The original
   14-value playground joint preview is display-only. The upper body's
@@ -147,7 +147,77 @@ X = −0.11 m at table height to X = 0 m and 0.20 m below the table reduced
 the two worst position residuals from 70.6 and 54.5 mm to 8.1 and 5.3 mm.
 The mount stayed fixed for the subsequent cube and cylinder runs.
 
-### What the native runs established
+### Calibrate contact across arms
+
+The open workspace retains the frozen BF16 checkpoint and the standard ABC
+stream. A correction runs between action decoding and joint-limited IK.
+This is an **assisted RGB-D simulation**. Ora receives three RGB views and
+proprioception. The controller also uses the first overhead depth frame and
+known table height. No episode labels, body poses of props, rewards, goals,
+contact sensors, text parsing or fitted action heads feed that controller.
+
+1. The YAM fingertip mesh extends about 10 mm past its declared grasp
+   site. We measured the native distal mesh vertices along the registry
+   approach axis. We shifted the B601-DM and static grasp sites back 10 mm
+   and the PiPER site forward 20.8 mm. We then solved both homes against
+   YAM again. Wrist cameras follow those adjusted frames.
+2. The policy scale represents a 95 mm fully open span. B601-DM can span
+   143 mm and uses the central 95 mm. The static hands use equal opposing
+   angular excursions with a nominal 100 mm lever. Their linear closure
+   fraction approximates pad travel. PiPER saturates at 70 mm and reports
+   0.263 closure there. A predicted 0.263 no longer starts squeezing early.
+3. The position controller interpolates 30 Hz target knots at 600 Hz.
+   The follower constraint uses a 4 ms time constant. Servo gains and
+   finger armatures are simulation assumptions. There are no measured motor
+   limits or hardware verification behind these settings.
+4. The controller backprojects depth, rejects the table and tall surfaces,
+   and records compact connected patches. For a nearly downward, open
+   approach within 55 mm of a patch it can center the jaws by less than
+   60 mm laterally and deepen shallow engagement by up to 20 mm. A separate
+   floor constraint accounts for tilted fingertips. The controller can
+   change the realized motion substantially. The policy controls which
+   hand moves, orientation, closure, lift, carry and release. The patch
+   map is static per reset. Occlusion, clutter and moved objects can
+   invalidate it. This approach assumes stationary tabletop objects on
+   first approach.
+
+### Evaluate held-out instructions
+
+Use a new directory and a fresh base seed after any tuning. Serve the
+unmodified BF16 model as above. The six consecutive seeds control both
+episode sampling and scene generation. Every robot sees every scene. The
+first launch locks the exact source digests, checkpoint, scenes, instructions
+and horizons in `manifest.json`. Resume with the same command. Completed logs
+are replayed. Archive a truncated log separately before repeating only that
+episode.
+
+```bash
+.venv-sx/bin/python -m scripts.eval.sx_transfer_suite .cache/transfer --seed 80224911
+.venv-sx/bin/python -m scripts.eval.sx_transfer_suite .cache/transfer --seed 80224911 --replay
+```
+
+The second command needs no GPU inference. Use the same simulator, registry
+and code for replay. It verifies every chunk's anchor, measured end state
+and native coordinates, checks contacts at 600 Hz and saves 30 Hz traces.
+Neither the model's done token nor reaching the chunk budget establishes
+success. All tasks fail on any robot-table contact or if the other object's
+center moves 10 mm or more.
+
+| Request | Required physical outcome | Budget |
+| --- | --- | ---: |
+| Touch gently | Requested fingers touch the object and its center stays within 30 mm of its starting position throughout. | 18 chunks |
+| Lift and hold | The named hand maintains bilateral contact more than 50 mm above rest, unsupported for the last 0.5 s. | 26 chunks |
+| Carry over the circle | During a bilateral unsupported lift above 50 mm, the object's center passes over the 65 mm radius circle. Release is outside this instruction. | 34 chunks |
+
+Each request has a left-hand and a right-hand trial. The objects are a
+blue spool, a purple octagonal post and an orange rectangular brick. Pose,
+size and mass vary with the seed. An additional yellow block sits on the
+opposite side. The prompts name the hand and color. The test does not
+isolate language-based object discrimination or show transfer to a new
+robot without calibration. The tasks are held out from adapter development.
+We cannot check whether related tasks appeared in the original pretraining.
+
+### Previous RGB-only results at `1bd4136`
 
 The same BF16 checkpoint, instruction and scene seed 54 ran for 30 chunks
 per robot. The table below reports measured cube motion over five seconds,
@@ -177,7 +247,7 @@ The strict B601 contact scorer still failed. At the last 30 Hz sample with
 bilateral contact the cube was 12.9 mm above rest. Contact broke before a
 held sample at or below 12 mm. This is one scene with an extended horizon.
 
-The paired cylinder check used seed 127 and seven chunks per scene. All
+The original paired cylinder check used seed 127 and seven chunks per scene. All
 three bodies answered “Blue” on the right and “Red” on the left. The
 nearer hand moved farther than the other hand and reduced its distance to
 the cylinder in all six runs. No robot touched the table. Replay reproduced

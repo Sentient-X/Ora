@@ -10,6 +10,7 @@ from pathlib import Path
 import mujoco as mj
 import numpy as np
 from sx_embodiments.kinematics import Kinematics
+from sx_embodiments.layout import ChannelKind
 from sx_embodiments.materialize import loadable_description
 from sx_embodiments.tool_frames import Jaws, tool_frames
 from sx_geometry import mat_to_quat, quat_angle
@@ -17,6 +18,7 @@ from sx_geometry.frames import FLU, RDF, RUB, Frame, Transform, recorded
 
 from ora.playground.stations import sx_pick
 from ora.playground.stations.sx_body import B601, MOUNTS, SIDES, STATIC, Layout, Mount, Transfer, resolve
+from ora.playground.stations.sx_clearance import Clearance, surfaces
 from serving.sglang.omni_yam.kinematics import STATION_MJCF, package_root
 
 # Simulator starting configurations, radians. Mirror the pan for the right arm.
@@ -124,20 +126,28 @@ def _scene(robot, tree: Kinematics, mount: Mount, workspace: bool, scene: Path |
         if geom.contype:
             geom.contype, geom.conaffinity = 1, 2
             geom.rgba = [0] * 4
+
+    fingers = {
+        n for n, c in zip(robot.joint_names, robot.state.coordinates, strict=True) if c.kind == ChannelKind.GRIPPER
+    }
     for joint in spec.joints:
-        joint.armature = 0.01
+        joint.armature = 0.00025 if robot.name == STATIC and joint.name in fingers else 0.01
         mimic = tree.joints[joint.name].mimic
         if mimic:
             spec.add_equality(
                 type=mj.mjtEq.mjEQ_JOINT,
                 objtype=mj.mjtObj.mjOBJ_JOINT,
+                solref=[0.004 if mount.aperture else 0.02, 1],
                 name1=joint.name,
                 name2=mimic.leader,
                 data=[mimic.offset, mimic.multiplier] + [0] * 9,
             )
     for name in robot.joint_names:
         actuator = spec.add_actuator(name=name, target=name, trntype=mj.mjtTrn.mjTRN_JOINT)
-        actuator.set_to_position(kp=350, dampratio=1, inheritrange=True)
+        kp = 350
+        if mount.aperture is not None:
+            kp = 1800 if name not in fingers else (30 if robot.name == STATIC else 500)
+        actuator.set_to_position(kp=kp, dampratio=1, inheritrange=True)
 
     for side, tool in zip(SIDES, tool_frames(robot), strict=True):
         grip = tool.grip
@@ -153,7 +163,7 @@ def _scene(robot, tree: Kinematics, mount: Mount, workspace: bool, scene: Path |
             Frame(f"{side}_grasp", RDF),
             space=FLU,
             local=RDF,
-            translation=grip.grasp_point_m,
+            translation=np.asarray(grip.grasp_point_m) + mount.depth * z,
             rotation=np.column_stack((x, np.cross(z, x), z)),
         )
         body = spec.body(tool.frame)
@@ -254,6 +264,7 @@ class Station:
         if task not in (None, *self.tasks) or variant not in (None, self.variant):
             raise ValueError(f"this station runs {self.tasks} on {self.variant}")
         self.task = self.task if task is None else task
+        self.clearance = None
         self.seed = self.seed if seed is None else seed
         rng = np.random.default_rng(self.seed)
         mj.mj_resetData(self.model, self.data)
@@ -347,6 +358,7 @@ class Station:
                 max_tracking_m=self.max_tracking_m,
                 max_tracking_rad=self.max_tracking_rad,
                 table_hit=self.table_hit,
+                alignment_m=self.clearance.peak if self.clearance else 0.0,
                 max_ik_m=self.ik_error_m,
                 max_ik_rad=self.ik_error_rad,
             )
@@ -376,19 +388,38 @@ class Station:
     def execute(self, actions, anchor, on_tick: Callable, speed=1.0, on_start=None) -> dict:
         if self.anchor is None or (anchor is not None and not np.array_equal(anchor, self.anchor)):
             raise ValueError("capture a fresh observation before executing")
-        knots, solves = self.transfer.targets(actions, self.anchor, self.data.qpos[self.layout.qpos])
+        if self.workspace and self.clearance is None:
+            if self.renderer is None:
+                self.renderer = mj.Renderer(self.model, height=SHAPE[0], width=SHAPE[1])
+            self.renderer.update_scene(self.data, camera="top")
+            self.renderer.enable_depth_rendering()
+            try:
+                depth = self.renderer.render()
+            finally:
+                self.renderer.disable_depth_rendering()
+            cam = self.data.cam("top")
+            self.clearance = Clearance(TABLE_Z, surfaces(depth, cam, self.model.cam_fovy[cam.id], TABLE_Z))
+        knots, solves = self.transfer.targets(actions, self.anchor, self.data.qpos[self.layout.qpos], self.clearance)
         self.ik_error_m = max(self.ik_error_m, max(r.position_error for r in solves))
         self.ik_error_rad = max(self.ik_error_rad, max(r.orientation_error for r in solves))
         self.anchor = None
         if on_start is not None:
             on_start()  # pipelined client captures the next anchor before the first tick
         for knot, goals in knots:
-            self.data.ctrl[:] = knot
-            if self.pick or self.workspace:
+            if self.workspace:
+                # Interpolate the five 30 Hz position samples at the servo clock.
+                start = self.data.ctrl.copy()
+                for step in range(1, SUBSTEPS + 1):
+                    self.data.ctrl[:] = start + (knot - start) * (step / SUBSTEPS)
+                    mj.mj_step(self.model, self.data)
+                    self._contacts()
+            elif self.pick:
+                self.data.ctrl[:] = knot
                 for _ in range(SUBSTEPS):
                     mj.mj_step(self.model, self.data)
                     self._contacts()
             else:
+                self.data.ctrl[:] = knot
                 mj.mj_step(self.model, self.data, nstep=SUBSTEPS)
             mj.mj_forward(self.model, self.data)
             # Measure actual tracking after physics, including underactuation and servo lag.
