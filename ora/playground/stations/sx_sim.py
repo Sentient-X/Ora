@@ -19,6 +19,7 @@ from sx_geometry.frames import FLU, RDF, RUB, Frame, Transform, recorded
 from ora.playground.stations import sx_pick
 from ora.playground.stations.sx_body import B601, MOUNTS, SIDES, STATIC, Layout, Mount, Transfer, resolve
 from ora.playground.stations.sx_clearance import Clearance, surfaces
+from ora.playground.stations.sx_wrist import Wrist
 from serving.sglang.omni_yam.kinematics import STATION_MJCF, package_root
 
 # Simulator starting configurations, radians. Mirror the pan for the right arm.
@@ -239,6 +240,7 @@ class Station:
         self.model = m = _scene(self.robot, self.tree, mount, self.pick or self.workspace, self.scene)
         self.data = mj.MjData(m)
         self.renderer = None
+        self.wrist = None
         self.timing = {}
         self.layout = Layout(self.robot, m, mount)
         self.transfer = Transfer(m, self.layout)
@@ -319,11 +321,17 @@ class Station:
             row[6] = self.layout.closure(native, jaw)
         return out.ravel()
 
-    def views(self) -> list[np.ndarray]:
+    def views(self, *, canonical=False) -> list[np.ndarray]:
         if self.renderer is None:
             self.renderer = mj.Renderer(self.model, height=SHAPE[0], width=SHAPE[1])
         images = []
         for camera in ("top", *SIDES):
+            if canonical and camera in SIDES:
+                if self.wrist is None:
+                    self.wrist = Wrist(SHAPE, self.model, self.layout)
+                i = SIDES.index(camera)
+                images.append(self.wrist.image(self.renderer, self.data, i, self.state()[10 * i + 9]))
+                continue
             self.renderer.update_scene(self.data, camera=camera)
             images.append(self.renderer.render())
         return images
@@ -436,6 +444,9 @@ class Station:
         return self.metrics()
 
     def close(self) -> None:
+        if self.wrist is not None:
+            self.wrist.close()
+            self.wrist = None
         if self.renderer is not None:
             self.renderer.close()
             self.renderer = None

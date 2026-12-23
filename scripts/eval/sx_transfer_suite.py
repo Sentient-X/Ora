@@ -16,19 +16,19 @@ from scripts.eval.sx_native import run
 CHECKPOINT = "0e2b03e6a19cdfa0ba7eb0df8831ab181622934b37a345f7688bdf3a9bad6884"
 # Both sides for each instruction. Each object appears twice in different roles.
 CASES = (
-    ("touch", "spool", "right"),
-    ("lift", "post", "left"),
-    ("carry", "brick", "right"),
-    ("touch", "brick", "left"),
-    ("lift", "spool", "right"),
-    ("carry", "post", "left"),
+    ("touch", "can", "right"),
+    ("lift", "prism", "left"),
+    ("carry", "carton", "right"),
+    ("touch", "carton", "left"),
+    ("lift", "can", "right"),
+    ("carry", "prism", "left"),
 )
 PROMPTS = {
-    "touch": ("Use the {side} gripper to gently touch the {color} object. Leave it where it is.", 18),
-    "lift": ("Pick up the {color} object with the {side} gripper and hold it up off the table.", 26),
-    "carry": ("Lift the {color} object with the {side} gripper and carry it over the green circle.", 34),
+    "touch": ("Gently touch the {color} object with your {side} fingertips without moving it.", 18),
+    "lift": ("Lift the {color} object with your {side} gripper. Keep holding it in the air. Do not let go.", 26),
+    "carry": ("Pick up the {color} object with your {side} hand and move it directly above the green circle.", 34),
 }
-COLORS = {"brick": ("orange", "1 .32 .01"), "post": ("purple", ".65 .07 .91"), "spool": ("blue", ".03 .32 .96")}
+COLORS = {"carton": ("red", ".94 .04 .03"), "prism": ("blue", ".03 .22 .96"), "can": ("orange", ".99 .3 .01")}
 
 
 def case(seed, task, shape, side):
@@ -40,19 +40,24 @@ def case(seed, task, shape, side):
     yaw = rng.uniform(-0.35, 0.35)
     color, rgb = COLORS[shape]
     asset = ""
-    if shape == "brick":
-        parts = [("box", f"{0.85 * r} {1.24 * r} {z}", 0, 1)]
-    elif shape == "spool":
-        parts = [("cylinder", f"{r} {z - 0.005}", 0, 0.75)]
-        parts.extend(("cylinder", f"{r + 0.003} .0025", k * (z - 0.0025), 0.125) for k in (-1, 1))
+    if shape == "carton":
+        parts = [
+            ("box", f"{r} {r} {z - 0.003}", -0.003, 0.9),
+            ("box", f"{0.75 * r} {0.95 * r} .003", z - 0.003, 0.1),
+        ]
+    elif shape == "can":
+        parts = [
+            ("cylinder", f"{r} {z - 0.003}", -0.003, 0.9),
+            ("cylinder", f"{r + 0.0025} .003", z - 0.003, 0.1),
+        ]
     else:
-        verts = " ".join(f"{r * np.cos(a)} {r * np.sin(a)} {h}" for a in np.arange(8) * np.pi / 4 for h in (-z, z))
-        asset = f'<asset><mesh name="octagon" vertex="{verts}"/></asset>'
+        verts = " ".join(f"{r * np.cos(a)} {r * np.sin(a)} {h}" for a in np.arange(6) * np.pi / 3 for h in (-z, z))
+        asset = f'<asset><mesh name="hexagon" vertex="{verts}"/></asset>'
         parts = [("mesh", "", 0, 1)]
     mass = rng.uniform(0.04, 0.06)
     geoms = []
     for kind, size, offset, fraction in parts:
-        field = f'size="{size}"' if size else 'mesh="octagon"'
+        field = f'size="{size}"' if size else 'mesh="hexagon"'
         geoms.append(
             f'<geom type="{kind}" {field} pos="0 0 {offset}" rgba="{rgb} 1" mass="{mass * fraction}" condim="4" '
             'friction="1.2 .003 .0001" solref=".005 1" priority="1"/>'
@@ -129,7 +134,10 @@ def main():
     modules = [
         Path(__file__),
         *[Path(__file__).with_name(f"sx_{n}.py") for n in ("native", "audit")],
-        *[Path(__file__).parents[2] / "ora/playground/stations" / f"sx_{n}.py" for n in ("sim", "body", "clearance")],
+        *[
+            Path(__file__).parents[2] / "ora/playground/stations" / f"sx_{n}.py"
+            for n in ("sim", "body", "clearance", "wrist")
+        ],
     ]
     manifest = dict(
         checkpoint=CHECKPOINT,

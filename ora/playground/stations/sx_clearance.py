@@ -38,27 +38,27 @@ class Clearance:
     def adjust(self, i, ref, row, rotation, xyz):
         target = xyz.copy()
         # Avoid swiping a pad through the table, including on tilted descents.
-        if rotation[2, 2] < -0.75:
+        if rotation[2, 2] < -0.65:
             tip = 0.011 + abs(rotation[2, 0]) * (0.013 + 0.0475 * (1 - row[9])) + abs(rotation[2, 1]) * 0.013
             target[2] = max(target[2], self.floor + tip + 0.004)
         if ref[9] > 0.52 or row[9] > 0.60 or target[2] > self.floor + 0.17:
             self.active[i] = None
-        elif len(self.patches) and rotation[2, 2] < -0.8:
+        elif len(self.patches) and rotation[2, 2] < -0.70:
             d = np.linalg.norm(self.patches[:, :2] - target[:2], axis=1)
             k = d.argmin()
             if (
                 self.active[i] is None
                 and row[2] < -0.002
                 and ref[9] < 0.32
-                and d[k] < 0.055
-                and target[2] < self.patches[k, 2] + 0.085
+                and d[k] < 0.075
+                and target[2] < self.patches[k, 2] + 0.100
             ):
                 self.active[i] = k
             if self.active[i] is not None:
                 patch = self.patches[self.active[i]]
                 offset = patch[:2] - target[:2]
-                if np.linalg.norm(offset) < 0.06 and target[2] < patch[2] + 0.09:
-                    gain = np.clip((patch[2] + 0.09 - target[2]) / 0.065, 0, 1)
+                if np.linalg.norm(offset) < 0.075 and target[2] < patch[2] + 0.105:
+                    gain = np.clip((patch[2] + 0.105 - target[2]) / 0.085, 0, 1)
                     target[:2] += gain * offset
                     # A shallow downward approach can leave only the pad corners
                     # at the contact surface. Limit extra travel to 20 mm.

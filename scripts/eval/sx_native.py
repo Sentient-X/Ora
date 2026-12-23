@@ -27,6 +27,7 @@ async def run(args, station, log):
             json.dumps(
                 dict(
                     variant=station.variant,
+                    wrists="yam",
                     embodiment_id=str(station.robot.id),
                     seed=args.seed,
                     scene_xml_sha256=hashlib.sha256(args.scene.read_bytes()).hexdigest() if args.scene else None,
@@ -42,9 +43,9 @@ async def run(args, station, log):
 
         def capture():
             nonlocal images, anchor
-            images, anchor = station.views(), station.capture_state()
+            images, anchor = station.views(canonical=True), station.capture_state()
 
-        images, anchor = station.views(), station.capture_state()
+        images, anchor = station.views(canonical=True), station.capture_state()
         for index in range(args.chunks):
             # The only model inputs are the user instruction, RGB and measured grasp state.
             if index == 1 and args.chat:

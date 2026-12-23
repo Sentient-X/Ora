@@ -142,3 +142,25 @@ def test_depth_uses_measured_surface_without_goal_or_color(cell):
     assert np.min(np.linalg.norm(patches - [[0.435, 0.41167, 0.794]], axis=1)) < 0.003
     assert np.min(np.linalg.norm(patches[:, :2] - cell.goal[:2], axis=1)) > 0.04
     assert cell.clearance.peak == 0
+
+
+def test_wrist_view_is_an_observation_only(cell):
+    cell.reset(54)
+    before = cell.views()
+    mask = cell.model.geom_group.copy()
+    joints = cell.data.qpos.copy()
+    control = cell.data.ctrl.copy()
+    projected = cell.views(canonical=True)
+    np.testing.assert_array_equal(mask, cell.model.geom_group)
+    np.testing.assert_array_equal(joints, cell.data.qpos)
+    np.testing.assert_array_equal(control, cell.data.ctrl)
+    np.testing.assert_array_equal(before[0], projected[0])
+    for raw, restored in zip(before, cell.views(), strict=True):
+        np.testing.assert_array_equal(raw, restored)
+    for i in (1, 2):
+        assert not np.array_equal(before[i], projected[i])
+    # A new measured closure must move the rendered YAM fingers.
+    jaw = cell.layout.jaws[0]
+    cell.data.qpos[cell.layout.qpos[jaw]] = cell.layout.fingers(jaw, 0.85)
+    mj.mj_forward(cell.model, cell.data)
+    assert not np.array_equal(cell.views(canonical=True)[1], projected[1])
