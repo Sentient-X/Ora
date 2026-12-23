@@ -21,8 +21,8 @@ _FINGERS = {
 class _Replay(Station):
     """Track actual body contacts at every physics step without a global MuJoCo callback."""
 
-    def __init__(self, variant, seed, scene, *, depth_alignment=False):
-        super().__init__(variant, seed, WORKSPACE, scene=scene, depth_alignment=depth_alignment)
+    def __init__(self, variant, seed, scene, *, depth_alignment=False, adapter=None):
+        super().__init__(variant, seed, WORKSPACE, scene=scene, depth_alignment=depth_alignment, adapter=adapter)
         m, d = self.model, self.data
         self.item = d.body("scene/item")
         joint = m.body_jntadr[self.item.id]
@@ -161,7 +161,7 @@ def _check(key, row, measured):
         raise ValueError(f"replay mismatch for {key}")
 
 
-def audit(log: Path, scene: Path, checkpoint: str | None = None) -> dict:
+def audit(log: Path, scene: Path, checkpoint: str | None = None, *, adapter: Path | None = None) -> dict:
     """Validate identity, chunk sequence and measured motion. An interrupted log has no score."""
     header, *rows, footer = map(json.loads, log.read_text().splitlines())
     if header["scene_xml_sha256"] != hashlib.sha256(scene.read_bytes()).hexdigest():
@@ -193,7 +193,14 @@ def audit(log: Path, scene: Path, checkpoint: str | None = None) -> dict:
     alignment = header.get("depth_alignment", False)
     if type(alignment) is not bool:
         raise ValueError("invalid depth alignment flag")
-    sim = _Replay(header["variant"], header["seed"], scene, depth_alignment=alignment)
+    expected = header.get("adapter_sha256")
+    if (adapter is None and expected is not None) or (
+        adapter is not None and (not alignment or hashlib.sha256(adapter.read_bytes()).hexdigest() != expected)
+    ):
+        raise ValueError("adapter mismatch")
+    sim = _Replay(
+        header["variant"], header["seed"], scene, depth_alignment=alignment and adapter is None, adapter=adapter
+    )
     try:
         if header["embodiment_id"] != str(sim.robot.id):
             raise ValueError("embodiment mismatch")
@@ -224,5 +231,6 @@ if __name__ == "__main__":
     parser.add_argument("log", type=Path)
     parser.add_argument("scene", type=Path)
     parser.add_argument("--checkpoint")
+    parser.add_argument("--adapter", type=Path)
     args = parser.parse_args()
-    print(json.dumps(audit(args.log, args.scene, args.checkpoint), allow_nan=False))
+    print(json.dumps(audit(args.log, args.scene, args.checkpoint, adapter=args.adapter), allow_nan=False))

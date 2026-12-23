@@ -1,0 +1,97 @@
+"""Test the shipped response with actual body identities and physics replay."""
+
+import hashlib
+import json
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+pytest.importorskip("sx_embodiments")
+pytest.importorskip("sx_geometry")
+pytest.importorskip("mujoco", minversion="3.11")
+
+from ora.playground.stations.sx_body import MOUNTS, resolve
+from ora.playground.stations.sx_contact import ContactProjection, Response, approach_frame
+from ora.playground.stations.sx_sim import WORKSPACE, Station
+from scripts.eval.sx_audit import audit
+
+pytestmark = pytest.mark.cpu
+WEIGHTS = Path(__file__).resolve().parents[3] / "envs/sx-sim/contact-v1.npz"
+
+
+def test_calibration_binding_and_pose():
+    digest = json.loads(WEIGHTS.with_suffix(".json").read_text())["sha256"]
+    poses = []
+    for variant in MOUNTS:
+        model = Response(WEIGHTS, variant, resolve(variant).id)
+        assert model.digest == digest
+        with pytest.raises(ValueError, match="embodiment"):
+            Response(WEIGHTS, variant, "other")
+        pose = model.optimum(0.044, 0.060)
+        poses.append(pose)
+        assert model.predict(pose[None])[0, 0] > 0.80
+        r, _ = approach_frame(np.diag([1, -1, -1]), *pose[5:7])
+        np.testing.assert_allclose(r.T @ r, np.eye(3), atol=1e-8)
+        np.testing.assert_allclose(r[2, :2], pose[5:7])
+        assert np.linalg.det(r) == pytest.approx(1.0)
+    assert np.ptp(np.array(poses)[:, 6]) > 0.02
+
+
+def test_projection_has_no_free_space_effect():
+    name = next(iter(MOUNTS))
+    model = Response(WEIGHTS, name, resolve(name).id)
+    control = ContactProjection(0.75, np.array([[0.48, 0.3, 0.81, 0.044]]), model)
+    ref = np.zeros(10)
+    request = ref.copy()
+    request[2] = -0.01
+    pose = np.array([0.36, 0.32, 0.8])
+    down = np.diag([1.0, -1.0, -1.0])
+    pos, r, c = control.project(0, ref, request, down, pose)
+    np.testing.assert_array_equal(pos, pose)
+    np.testing.assert_array_equal(r, down)
+    assert c == 0
+    near = np.array([0.46, 0.32, 0.808])
+    for _ in range(10):
+        pos, r, c = control.project(0, ref, request, down, near)
+    assert np.linalg.norm(pos[:2] - [0.48, 0.30]) < 0.009
+    assert control.engagements == 1 and c == 0
+    request[9] = 0.65
+    assert 0.65 < control.project(0, ref, request, down, near)[2] <= 1
+    request[9] = 0
+    assert control.project(0, ref, request, down, near)[2] == 0
+
+
+def test_learned_replay_refuses_missing_weights(tmp_path):
+    scene = tmp_path / "scene.xml"
+    scene.write_text(
+        '<mujoco><worldbody><body name="item" pos=".43 .31 .78"><freejoint/>'
+        '<geom type="box" size=".02 .02 .03" mass=".05"/></body></worldbody></mujoco>'
+    )
+    sim = Station(next(iter(MOUNTS)), 17, WORKSPACE, scene=scene, adapter=WEIGHTS)
+    try:
+        header = dict(
+            variant=sim.variant,
+            seed=17,
+            prompt="Move",
+            server="ora",
+            checkpoint="a" * 64,
+            embodiment_id=str(sim.robot.id),
+            scene_xml_sha256=hashlib.sha256(scene.read_bytes()).hexdigest(),
+            adapter_sha256=sim.response.digest,
+            depth_alignment=True,
+        )
+        anchor = sim.capture_state()
+        act = np.tile([0.0, 0, -0.01, 1, 0, 0, 0, 1, 0, 0] * 2, (5, 1))
+        metrics = sim.execute(act, anchor, lambda: None)
+        row = dict(chunk=0, anchor=anchor.tolist(), actions=act.tolist(), state=sim.state().tolist(), metrics=metrics)
+        assert len(sim.clearance.solutions) > 0
+        f = tmp_path / "run.jsonl"
+        f.write_text("\n".join(map(json.dumps, [header, row, dict(chunks=1, termination="chunk_budget")])))
+        with pytest.raises(ValueError, match="adapter"):
+            audit(f, scene)
+        with pytest.raises(ValueError, match="adapter"):
+            audit(f, scene, adapter=scene)
+        assert audit(f, scene, adapter=WEIGHTS)["summary"]["adapter_sha256"] == header["adapter_sha256"]
+    finally:
+        sim.close()

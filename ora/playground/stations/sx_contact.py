@@ -1,0 +1,165 @@
+"""Task-independent contact projection in a local gripper frame. Simulation only."""
+
+import hashlib
+import io
+from pathlib import Path
+
+import numpy as np
+from scipy.spatial.transform import Rotation
+
+from ora.playground.stations.sx_clearance import Clearance
+
+
+class Response:
+    """Inference for the three probabilities learned from independent physical probes."""
+
+    def __init__(self, path: Path, variant, identity):
+        raw = path.read_bytes()
+        self.digest = hashlib.sha256(raw).hexdigest()
+        with np.load(io.BytesIO(raw), allow_pickle=False) as archive:
+            if archive["version"].item() != 1 or len(set(archive["variants"])) != 3:
+                raise ValueError("unknown contact calibration")
+            i = archive["variants"].tolist().index(variant)
+            if str(archive["identities"][i]) != str(identity):
+                raise ValueError("wrong calibrated embodiment")
+            self.code = np.eye(3)[i]
+
+            def read(key, shape):
+                a = archive[key]
+                if a.shape != shape or a.dtype.kind != "f" or not np.isfinite(a).all():
+                    raise ValueError(f"invalid calibration parameter {key}")
+                return a.astype(np.float64)
+
+            self.mean = read("mean", (11,))
+            self.scale = read("scale", (11,))
+            if np.any(self.scale <= 0):
+                raise ValueError("invalid contact normalization")
+            self.layers = [
+                (read(f"{k}.weight", (n, m)).T, read(f"{k}.bias", (n,)))
+                for k, m, n in ((0, 11, 64), (2, 64, 48), (4, 48, 3))
+            ]
+
+    def predict(self, x):
+        body = np.broadcast_to(self.code, (len(x), 3))
+        z = (np.column_stack((x, body)) - self.mean) / self.scale
+        for weight, bias in self.layers[:-1]:
+            z = np.tanh(z @ weight + bias)
+        weight, bias = self.layers[-1]
+        return 1 / (1 + np.exp(-np.clip(z @ weight + bias, -40, 40)))
+
+    def optimum(self, width, height):
+        """Search local contact poses, with a small penalty for moving away from center."""
+        width = np.clip(width, 0.032, 0.054)
+        height = np.clip(height, 0.044, 0.070)
+        axes = (
+            [-0.004, 0, 0.004],
+            [-0.008, -0.004, 0, 0.004, 0.008],
+            np.linspace(max(0.024, 0.40 * height), 0.84 * height, 6),
+            [width],
+            [height],
+            [-0.10, 0, 0.10],
+            [-0.45, -0.3, -0.15, 0],
+            [0.70, 0.85, 1.0],
+        )
+        candidates = np.array(np.meshgrid(*axes, indexing="ij")).reshape(8, -1).T
+        # Evaluate the lower tail across pose, angle and squeeze errors.
+        # A nominal pose alone often gives near-unit probability everywhere.
+        stress = np.array(
+            [[0.0, 0, 0, 0, 0, 0, 0, 0]]
+            + [
+                [i * 0.009, j * 0.015, k * 0.009, 0, 0, i * 0.14, -0.18, -0.12]
+                for i in (-1, 1)
+                for j in (-1, 1)
+                for k in (-1, 1)
+            ]
+        )
+        tests = (candidates[:, None, :] + stress).reshape(-1, 8)
+        stable, touch, collision = self.predict(tests).T
+        utility = (stable + 0.1 * touch - 1.5 * collision).reshape(len(candidates), -1)
+        score = 0.65 * utility.mean(1) + 0.35 * utility.min(1) - 3 * np.linalg.norm(candidates[:, :2], axis=1)
+        # Average good solutions to avoid hard switches between adjacent poses.
+        weights = np.exp((score - score.max()) / 0.025)
+        return np.average(candidates, axis=0, weights=weights)
+
+
+def approach_frame(rotation, tx, ty):
+    """Retain the horizontal jaw direction and set the two learned inclination components."""
+    x = rotation[:2, 0].astype(float)
+    x /= np.linalg.norm(x)
+    y = np.array([x[1], -x[0]])
+    horizontal = np.sqrt(1 - tx**2)
+    a = np.r_[x * horizontal, tx]
+    b = np.r_[(-tx * ty * x + np.sqrt(1 - tx**2 - ty**2) * y) / horizontal, ty]
+    return np.stack([a, b, np.cross(a, b)], axis=1), np.stack([x, y])
+
+
+def limit(v, max_step):
+    return v * min(1, max_step / max(np.linalg.norm(v), 1e-10))
+
+
+class ContactProjection(Clearance):
+    """One local residual per hand. Nothing here selects an instruction, hand or destination."""
+
+    def __init__(self, floor, patches, response):
+        super().__init__(floor, patches[:, :3])
+        self.solutions = [response.optimum(width, z - floor) for _, _, z, width in patches]
+        self.turn = np.zeros((2, 3))
+        self.engagements = 0
+        self.peak_angle = 0.0
+        self.peak_grip = 0.0
+
+    def project(self, i, ref, row, rotation, xyz):
+        grip = row[9]
+        down = -rotation[2, 2]
+        offset = np.zeros(3)
+        angle = np.zeros(3)
+        if down < 0.4 or xyz[2] > self.floor + 0.19 or ref[9] > 0.66:
+            self.active[i] = None
+        elif len(self.patches):
+            distance = np.linalg.norm(self.patches[:, :2] - xyz[:2], axis=1)
+            k = distance.argmin()
+            if (
+                self.active[i] is None
+                and down > 0.64
+                and row[2] < -0.002
+                and ref[9] < 0.34
+                and grip < 0.54
+                and distance[k] < 0.08
+                and xyz[2] < self.patches[k, 2] + 0.104
+            ):
+                self.active[i] = k
+                self.engagements += 1
+            if self.active[i] is not None:
+                k = self.active[i]
+                patch = self.patches[k]
+                dz = xyz[2] - patch[2]
+                if distance[k] > 0.095 or dz > 0.115:
+                    self.active[i] = None
+                else:
+                    dx, dy, z, _, _, tx, ty, squeeze = self.solutions[k]
+                    target, basis = approach_frame(rotation, tx, ty)
+                    gain = np.clip((0.106 - dz) / 0.082, 0.0, 1.0)
+                    # Once the hand starts leaving, do not oppose the carry.
+                    if grip > 0.55 and row[2] > 0.005:
+                        gain *= np.clip(1 - row[2] / 0.032, 0, 1)
+                    offset[:2] = gain * (patch[:2] + np.array([dx, dy]) @ basis - xyz[:2])
+                    if row[2] < 0.004 and grip < 0.75:
+                        offset[2] = np.clip(self.floor + z - xyz[2], -0.027, 0.012) * np.clip(
+                            (0.053 - dz) / 0.038, 0, 1
+                        )
+                    angle = gain * Rotation.from_matrix(target @ rotation.T).as_rotvec()
+                    # Monotone remapping. Opening and fully closed commands stay exact.
+                    if grip > max(ref[9], 0.32):
+                        grip += gain * max(0, squeeze - 0.65) * min((grip - 0.32) / 0.33, (1 - grip) / 0.35)
+                    if row[9] > 0.72:
+                        self.active[i] = None
+        self.offset[i] += limit(offset - self.offset[i], 0.008)
+        self.turn[i] += limit(angle - self.turn[i], 0.055)
+        orient = Rotation.from_rotvec(self.turn[i]).as_matrix() @ rotation
+        target = xyz + self.offset[i]
+        if -orient[2, 2] > 0.6:
+            target[2] = max(target[2], self.lower_bound(orient, grip))
+        self.peak = max(self.peak, float(np.linalg.norm(target - xyz)))
+        self.peak_angle = max(self.peak_angle, float(np.linalg.norm(self.turn[i])))
+        self.peak_grip = max(self.peak_grip, float(abs(grip - row[9])))
+        return target, orient, grip

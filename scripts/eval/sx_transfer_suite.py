@@ -164,27 +164,43 @@ def locked(path, content):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
-    parser.add_argument("--seed", type=int, required=True, help="first of eight consecutive scene and policy seeds")
+    parser.add_argument("--seed", type=int, required=True, help="first consecutive scene and policy seed")
     parser.add_argument("--model", default="ws://127.0.0.1:18379")
     parser.add_argument(
         "--depth-alignment", action="store_true", help="Assist approaches using the initial overhead depth image"
     )
+    parser.add_argument("--adapter", type=Path, help="Shared contact response NPZ")
+    parser.add_argument("--unseen", action="store_true", help="Use the held-out fixture suite")
     parser.add_argument("--replay", action="store_true")
     args = parser.parse_args()
+    if args.adapter and args.depth_alignment:
+        parser.error("learned projection already uses depth")
     root = args.directory
     root.mkdir(exist_ok=True, parents=True)
-    trials = [case(args.seed + i, *spec) for i, spec in enumerate(CASES)]
+    if args.unseen:
+        from scripts.eval import sx_unseen
+
+        trials = sx_unseen.trials(args.seed)
+        score_trial = sx_unseen.evaluate
+    else:
+        trials = [case(args.seed + i, *spec) for i, spec in enumerate(CASES)]
+        score_trial = evaluate
     modules = [
         Path(__file__),
         *[Path(__file__).with_name(f"sx_{n}.py") for n in ("native", "audit")],
         *[
             Path(__file__).parents[2] / "ora/playground/stations" / f"sx_{n}.py"
-            for n in ("sim", "body", "clearance", "wrist")
+            for n in ("sim", "body", "clearance", "wrist", "contact")
         ],
     ]
+    if args.unseen:
+        modules.append(Path(__file__).with_name("sx_unseen.py"))
+    digest = hashlib.sha256(args.adapter.read_bytes()).hexdigest() if args.adapter else None
     manifest = dict(
         checkpoint=CHECKPOINT,
-        depth_alignment=args.depth_alignment,
+        depth_alignment=args.depth_alignment or args.adapter is not None,
+        adapter_sha256=digest,
+        suite="fixtures" if args.unseen else "tabletop",
         files={p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in modules},
         variants=list(MOUNTS),
         trials=trials,
@@ -198,7 +214,14 @@ def main():
             stem = root / f"{trial['seed']}-{variant}"
             log = stem.with_suffix(".jsonl")
             if not log.exists() and not args.replay:
-                sim = Station(variant, trial["seed"], WORKSPACE, scene=scene, depth_alignment=args.depth_alignment)
+                sim = Station(
+                    variant,
+                    trial["seed"],
+                    WORKSPACE,
+                    scene=scene,
+                    depth_alignment=args.depth_alignment,
+                    adapter=args.adapter,
+                )
                 try:
                     config = SimpleNamespace(
                         prompt=trial["prompt"],
@@ -212,12 +235,15 @@ def main():
                         asyncio.run(run(config, sim, stream))
                 finally:
                     sim.close()
-            report = audit(log, scene, CHECKPOINT)
+            report = audit(log, scene, CHECKPOINT, adapter=args.adapter)
             if report["summary"]["variant"] != variant:
                 raise ValueError("wrong robot")
-            if report["summary"]["depth_alignment"] != args.depth_alignment:
+            if (
+                report["summary"].get("adapter_sha256") != digest
+                or report["summary"]["depth_alignment"] != manifest["depth_alignment"]
+            ):
                 raise ValueError("wrong depth alignment setting")
-            score = evaluate(trial, report)
+            score = score_trial(trial, report)
             results.append(score)
             stem.with_suffix(".trace.json").write_text(json.dumps(report["trace"], allow_nan=False))
             (root / "results.json").write_text(json.dumps(results, indent=2, allow_nan=False))

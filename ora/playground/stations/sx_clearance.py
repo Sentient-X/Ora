@@ -4,7 +4,7 @@ import cv2
 import numpy as np
 
 
-def surfaces(depth, camera, fovy, floor):
+def surfaces(depth, camera, fovy, floor, *, measure_width=False):
     """Backproject the overhead range image. Keep isolated compact surfaces above the support plane."""
     h, w = depth.shape
     f = h / (2 * np.tan(np.deg2rad(fovy) / 2))
@@ -22,8 +22,12 @@ def surfaces(depth, camera, fovy, floor):
         extent = large - small
         if min(extent[:2]) < 0.012 or max(extent[:2]) > 0.12 or large[2] > floor + 0.125:
             continue
-        result.append([*((small[:2] + large[:2]) / 2), large[2]])
-    return np.array(result).reshape(-1, 3)
+        patch = [*((small[:2] + large[:2]) / 2), large[2]]
+        if measure_width:
+            _, dims, _ = cv2.minAreaRect(np.ascontiguousarray(cloud[:, :2], dtype=np.float32))
+            patch.append(min(dims))
+        result.append(patch)
+    return np.array(result).reshape(-1, 4 if measure_width else 3)
 
 
 class Clearance:
@@ -36,12 +40,18 @@ class Clearance:
         self.peak = 0.0
         self.offset = np.zeros((2, 3))
 
+    def project(self, i, ref, row, rotation, xyz):
+        return self.adjust(i, ref, row, rotation, xyz), rotation, row[9]
+
+    def lower_bound(self, rotation, grip):
+        tip = 0.011 + abs(rotation[2, 0]) * (0.013 + 0.0475 * (1 - grip)) + abs(rotation[2, 1]) * 0.013
+        return self.floor + tip + 0.004
+
     def adjust(self, i, ref, row, rotation, xyz):
         """Ramp in near an open-hand approach. Never jump on a threshold crossing."""
         target = xyz.copy()
         down = -rotation[2, 2]
-        tip = 0.011 + abs(rotation[2, 0]) * (0.013 + 0.0475 * (1 - row[9])) + abs(rotation[2, 1]) * 0.013
-        safe_z = self.floor + tip + 0.004
+        safe_z = self.lower_bound(rotation, row[9])
         if down < 0.5 or target[2] > self.floor + 0.17 or row[9] > 0.7 or ref[9] > 0.65:
             self.active[i] = None
         elif len(self.patches):

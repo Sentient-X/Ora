@@ -19,6 +19,7 @@ from sx_geometry.frames import FLU, RDF, RUB, Frame, Transform, recorded
 from ora.playground.stations import sx_pick
 from ora.playground.stations.sx_body import B601, MOUNTS, SIDES, STATIC, Layout, Mount, Transfer, resolve
 from ora.playground.stations.sx_clearance import Clearance, surfaces
+from ora.playground.stations.sx_contact import ContactProjection, Response
 from ora.playground.stations.sx_wrist import ReferenceViews
 from serving.sglang.omni_yam.kinematics import STATION_MJCF, package_root
 
@@ -209,12 +210,21 @@ def _scene(robot, tree: Kinematics, mount: Mount, workspace: bool, scene: Path |
 
 class Station:
     def __init__(
-        self, variant: str, seed: int, task: str = TASK, *, scene: Path | None = None, depth_alignment: bool = False
+        self,
+        variant: str,
+        seed: int,
+        task: str = TASK,
+        *,
+        scene: Path | None = None,
+        depth_alignment: bool = False,
+        adapter: Path | None = None,
     ):
         self.pick = task == sx_pick.TASK
         self.workspace = task == WORKSPACE
         self.scene = scene
-        self.depth_alignment = depth_alignment
+        if adapter is not None and (not self.workspace or depth_alignment):
+            raise ValueError("select the learned adapter alone in the free workspace")
+        self.depth_alignment = depth_alignment or adapter is not None
         if scene is not None and not self.workspace:
             raise ValueError("custom scenes require sx_workspace")
         if self.pick and variant != B601:
@@ -238,6 +248,7 @@ class Station:
             raise ValueError(f"unsupported sx_sim variant {variant}")
         self.variant = variant
         self.robot = resolve(variant)
+        self.response = Response(adapter, variant, self.robot.id) if adapter is not None else None
         self.name = f"{self.robot.label} (MuJoCo)"
         self.tree = Kinematics.of(self.robot.urdf_bytes)
         self.model = m = _scene(self.robot, self.tree, mount, self.pick or self.workspace, self.scene)
@@ -371,6 +382,15 @@ class Station:
                 max_tracking_rad=self.max_tracking_rad,
                 table_hit=self.table_hit,
                 alignment_m=self.clearance.peak if self.clearance else 0.0,
+                **(
+                    dict(
+                        engagements=self.clearance.engagements,
+                        inclination_rad=self.clearance.peak_angle,
+                        closure_change=self.clearance.peak_grip,
+                    )
+                    if isinstance(self.clearance, ContactProjection)
+                    else {}
+                ),
                 max_ik_m=self.ik_error_m,
                 max_ik_rad=self.ik_error_rad,
             )
@@ -410,7 +430,14 @@ class Station:
             finally:
                 self.renderer.disable_depth_rendering()
             cam = self.data.cam("top")
-            self.clearance = Clearance(TABLE_Z, surfaces(depth, cam, self.model.cam_fovy[cam.id], TABLE_Z))
+            patches = surfaces(
+                depth, cam, self.model.cam_fovy[cam.id], TABLE_Z, measure_width=self.response is not None
+            )
+            self.clearance = (
+                ContactProjection(TABLE_Z, patches, self.response)
+                if self.response is not None
+                else Clearance(TABLE_Z, patches)
+            )
         knots, solves = self.transfer.targets(
             actions,
             self.anchor,

@@ -199,8 +199,9 @@ class Transfer:
             for i, (ref, delta) in enumerate(zip(base, row, strict=True)):
                 orient = rotation(delta[3:9], "action") @ rotation(ref[3:9], "state")
                 xyz = ref[:3] + delta[:3]
+                closure = delta[9]
                 if clearance is not None:
-                    xyz = clearance.adjust(i, ref, delta, orient, xyz)
+                    xyz, orient, closure = clearance.project(i, ref, delta, orient, xyz)
                 goal = Pose6D(xyz, orient)
                 goals.append(goal.to_pose())
                 result = self._solve(i, goals[-1])
@@ -215,7 +216,7 @@ class Transfer:
                     if peak > MAX_ARM_STEP:
                         target[arm] = previous[arm] + joint_step * (MAX_ARM_STEP / peak)
                 jaw = self.layout.jaws[i]
-                target[jaw] = self.layout.fingers(jaw, delta[9])
+                target[jaw] = self.layout.fingers(jaw, closure)
             self.plan.qpos[self.layout.qpos] = target
             if previous is not None:
                 previous = target

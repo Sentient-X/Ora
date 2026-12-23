@@ -29,6 +29,7 @@ async def run(args, station, log):
                     variant=station.variant,
                     wrists="yam",
                     depth_alignment=station.depth_alignment,
+                    adapter_sha256=station.response.digest if station.response is not None else None,
                     overhead="yam_with_native_fallback",
                     embodiment_id=str(station.robot.id),
                     seed=args.seed,
@@ -92,6 +93,9 @@ def main():
         action="store_true",
         help="Use initial overhead depth to center open approaches to compact stationary objects",
     )
+    parser.add_argument(
+        "--adapter", type=Path, help="Shared contact response NPZ. Reads initial depth, replaces geometric centering."
+    )
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--chunks", type=int, default=30)
     parser.add_argument("--chat", help="Optional instruction or question after the first chunk")
@@ -99,7 +103,9 @@ def main():
     args = parser.parse_args()
     if args.chunks < 1 or (args.chat and args.chunks < 2) or not args.prompt.strip():
         parser.error("supply a prompt and at least one chunk, or two with --chat")
-    station = Station(args.variant, args.seed, WORKSPACE, scene=args.scene, depth_alignment=args.depth_alignment)
+    station = Station(
+        args.variant, args.seed, WORKSPACE, scene=args.scene, depth_alignment=args.depth_alignment, adapter=args.adapter
+    )
     try:
         with args.output.open("x") as log:
             asyncio.run(run(args, station, log))
