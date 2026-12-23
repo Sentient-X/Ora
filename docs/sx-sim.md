@@ -352,6 +352,33 @@ exact source. New seeds change the scene and policy sampling together.
 Differences between cohorts cannot establish an improvement due to the
 adapter alone.
 
+At `1cd676b` the v2 weights ran on fresh seeds 163485497–163485502.
+The task families and object types repeat from the previous cohort.
+The dimensions, poses, masses and sampling seeds are new. The adapter
+trained on separate gauge probes. Earlier fixture failures informed
+the design, so this is a repeated benchmark with fresh instances.
+
+| Body | Original deadline | Through 10 s or model termination |
+| --- | ---: | ---: |
+| B601-DM | 2/6 | 4/6 |
+| PiPER | 2/6 | 2/6 |
+| Static upper body | 3/6 | 4/6 |
+| Overall | 7/18 | 10/18 |
+
+No body reached 5/6. Extraction scored 2/6, barrier crossing 4/6 and
+deposit 1/6 at the original deadlines. With more time the respective
+counts were 4/6, 4/6 and 2/6. The B601 insert ended 4.3 mm from the tray
+center but had settled for only seven samples at the deadline. At model
+termination it had settled for 32. Seven of the eight remaining failures
+had finger contact but never reached 50 mm of bilateral unsupported lift. The eighth ended 64 mm from the tray center.
+There were no observed robot-table strikes or distractor disqualifications.
+
+Replaying the same recorded action chunks with the learned radius removed
+changed measured motion in eight episodes. This diagnostic produced 6/18
+at the deadline and 8/18 with the extension. After the first difference,
+the recorded commands no longer correspond to the new observations. This
+is an offline sensitivity check. Closed-loop evaluation requires fresh actions.
+
 ### Evaluate held-out instructions
 
 The commands below illustrate an assisted run with known seeds. Use a

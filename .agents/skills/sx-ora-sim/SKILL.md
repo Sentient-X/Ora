@@ -325,3 +325,27 @@ blind drops. Never use the goal marker as a controller input. For
 `--observe-chunks 60` lock the seed and arguments on both commands. The
 primary result comes from the deadline prefix. Only the nested `extended`
 result and full trace use all available chunks. Keep late outcomes separate.
+
+### Check the transfer gap before repeating the benchmark
+
+At `1cd676b`, 99 playground tests passed. The frozen v2 run on
+163485497–163485502 produced 7/18 at the original deadlines and 10/18
+within ten seconds. Both full runs reproduced 19/19 files each with
+`shasum -a 256 -c` on the results and traces. Seven of the eight remaining
+misses failed to achieve 50 mm held lift. None hit the table. Stop and
+diagnose the failed motion before sampling further seeds.
+
+| Failure or question | Evidence | Action |
+| --- | --- | --- |
+| A placement missed by time alone | B601 on 163485499 had 7 settled samples at the deadline and 32 at model termination | Preserve both scores and use the prefix verdict at the original deadline. |
+| PiPER failed on the left | Retention accuracy on 256 validation probes per side was 92.2% left and 92.6% right | Inspect the action history, including opening and lateral motion. The physical probes give no evidence for a left-only correction. |
+| Does fresh overhead depth recover a disturbed object? | Re-registering isolated visible patches in 24 development recordings changed five position estimates. Both runs passed 14/24. | Keep this out of the controller. Test recovery under actual feedback before claiming a gain. |
+| Does a clearance estimate change motion? | The archive's `ablate.py` replayed 18 logs without the fitted margin. Eight trajectories diverged. | Compare the first divergent chunk. After that point the recorded observations are stale. |
+
+The evidence archive includes `side.py`, `ablate.py`, and the development
+replay comparison. With the unpacked archive at `.cache/sx/learn`, run
+`PYTHONPATH=. .venv-sx/bin/python .cache/sx/learn/side.py` and
+`PYTHONPATH=. .venv-sx/bin/python .cache/sx/learn/ablate.py` from the Ora root.
+The separate development comparison needs the previous round4 recordings
+in `.cache/sx/adapt/round4`. Run `refresh.py round4 control` and
+`refresh.py round4 refresh` with the same interpreter and import path.
