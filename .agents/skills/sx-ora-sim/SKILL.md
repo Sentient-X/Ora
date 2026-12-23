@@ -204,3 +204,80 @@ named the color and approached with the nearer hand. After seven chunks,
 distances to the cylinder center ranged from 62.3 to 157.3 mm. Neither
 the question nor the instruction supplied the color or side. Both attributes
 changed together, so test them independently before claiming generalization.
+
+## Frozen policy across three bodies
+
+Run from the Ora fork. Use matching SX geometry, contracts and registry
+`fc3ed20e`, MuJoCo 3.11.0, the BF16 server without a head, and the
+`SIM_READY` loopback tunnel above. Confirm checkpoint SHA-256
+`0e2b03e6a19cdfa0ba7eb0df8831ab181622934b37a345f7688bdf3a9bad6884`.
+Stop before scoring if the checkpoint, scene digest, command shape,
+recorded anchor, native coordinates or measured state disagree.
+
+```bash
+.venv-sx/bin/python -m pytest -q ora/tests/playground/test_sx_{transfer,cases,audit}.py
+dir=.cache/sx/qualification
+seed=12790280
+.venv-sx/bin/python -m scripts.eval.sx_transfer_suite "$dir" --seed "$seed" --depth-alignment
+.venv-sx/bin/python -m scripts.eval.sx_transfer_suite "$dir" --seed "$seed" --depth-alignment --replay
+```
+
+These are previously used seeds. For the next holdout, choose an unused
+base before inference and keep the eight consecutive seeds, horizons,
+scene generator and criteria fixed across robots. The manifest locks
+the scene and controller inputs. Keep every outcome. Use the matching
+commit for historical replays. Replay overwrites derived traces and
+results, so use a copy. For a direct transfer with table clearance alone,
+omit `--depth-alignment` from both commands and use a new directory.
+The native client also accepts this option. The policy always gets RGB,
+measured grasp state and the free instruction. Rendering a virtual YAM
+requires simulation geometry. It can expose surfaces behind the native
+body. Never use these scores as evidence of physical camera or arm safety.
+
+At `7398d9b`, 71 playground tests passed with Torch installed.
+The first two assisted cohorts passed 8/18 and 7/18. At `ad34ad7` the
+assisted run passed 9/24, three per body, over seeds 36567099–36567106.
+Across 660 chunks the virtual overhead renderer never fell back to the
+native image. The largest depth correction was 83.3 mm. Separate a
+recorded-command replay from a closed-loop retest. With the camera feed
+no longer updating the policy, replay cannot measure how the policy
+would have reacted to changed motion.
+
+| Observation | Cause | What to do |
+| --- | --- | --- |
+| The hand center is within 12 mm but there is no contact | An open jaw pair can straddle the target | Read actual MuJoCo finger contacts. Never score a reach as a touch or bilateral grasp. |
+| The hand moves sideways when the wrist tilts past 45° | A sharp threshold dropped the entire correction | Use acquisition and release thresholds and a 7.5 mm per row change limit. Test increasing tilt and closure across successive rows. |
+| The upper body hits the table even with a submillimeter IK residual | On seed 36567104 a joint target changed about 0.47 rad in 33 ms. Independent joint clips distorted the trajectory on another recording. | Limit the arm vector together, including across chunks. Replay and rerun with the frozen policy. The repeat achieved 99 mm lift, 5.1 mm closest horizontal error and no table contact. Keep the original miss. |
+| A hover looks correct briefly | The policy continues descending | Check the entire final ten samples. All six paired runs on seed 36567105 approached within 12 mm, yet no run held within 40 mm, with or without centering. |
+| The websocket closes mid-trial | The Spark rebooted during the first hover chunk | Verify the peer with `tailscale ping`, check listener and server PID, restore the same checkpoint and tunnel, archive only the partial JSONL and resume the same manifest. All 18 complete logs replayed before the interrupted episode ran again. |
+
+Stop the owned server after the last inference. Check for table contact
+at 600 Hz and sustained held or settled intervals. Keep all failures in
+the denominator, including episodes that reached the time limit.
+
+With the command bound and depth alignment active, the fresh run at
+`7398d9b` scored 12/24 on seeds 12790280–12790287. B601-DM passed 5/8,
+PiPER 4/8 and the upper body 3/8. No robot hit the table. All three
+missed the sustained hover. Carry was strongest at 5/6. Only B601-DM
+completed placement and withdrawal. The static hand finished 27.7 mm
+from the packet, short of the required 100 mm clearance.
+
+The laptop tunnel dropped twice during the bottle carry. A surviving
+loopback server can be reused after checking its PID, port and checkpoint.
+Keep the archive of each attempt distinct. The second interruption was
+a WebSocket heartbeat timeout. The evidence bundle's `transport.py`
+launches the same entry point with `ping_timeout=300`, matching the
+existing message deadline. It resumed all 15 completed logs. The
+heartbeat change leaves the conditions and model outputs unmodified by
+the transport layer.
+
+For a deterministic replay check, hash the original results and traces
+before using the replay command above. With the 24 final episodes and
+seven controls, both results files and all 31 traces matched byte for
+byte on the same simulator.
+
+```bash
+shasum -a 256 "$dir/results.json" "$dir"/*.trace.json > "$dir/before.sha256"
+.venv-sx/bin/python -m scripts.eval.sx_transfer_suite "$dir" --seed "$seed" --depth-alignment --replay
+shasum -a 256 -c "$dir/before.sha256"
+```

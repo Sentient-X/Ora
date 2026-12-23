@@ -110,8 +110,8 @@ and default object placement. A supplied XML defines its own initial poses.
   each body. The reference is the pair of measured YAM grasp poses from
   `HOME_Q` and the bundled station MJCF. Both wrist cameras follow their
   registry-derived grasp frames. The top camera stays in the world frame.
-  These are virtual cameras. Matching the poses leaves visible differences
-  in the arms, jaws and occlusions.
+  The native client renders a virtual YAM pair for the policy cameras.
+  The operator views, contact geometry and joint feedback stay native.
 - **Action** — `Transfer.encode` reads the measured left and right hand
   poses and normalized closures. `Transfer.targets` consumes the
   five native action rows, their measured anchor, the current robot
@@ -150,10 +150,11 @@ The mount stayed fixed for the subsequent cube and cylinder runs.
 ### Calibrate contact across arms
 
 The open workspace retains the frozen BF16 checkpoint and the standard ABC
-stream. A correction runs between action decoding and joint-limited IK.
-This is an **assisted RGB-D simulation**. Ora receives three RGB views and
-proprioception. The controller also uses the first overhead depth frame and
-known table height. No episode labels, body poses of props, rewards, goals,
+stream. The default workspace transfers absolute grasp targets with a
+table clearance constraint. For the **assisted RGB-D simulation**, pass
+`--depth-alignment` to the native client or suite. The controller then
+uses the first overhead depth frame in addition to the known table height.
+In both cases Ora receives three RGB views and proprioception. No episode labels, body poses of props, rewards, goals,
 contact sensors, text parsing or fitted action heads feed that controller.
 
 1. The YAM fingertip mesh extends about 10 mm past its declared grasp
@@ -170,21 +171,49 @@ contact sensors, text parsing or fitted action heads feed that controller.
    The follower constraint uses a 4 ms time constant. Servo gains and
    finger armatures are simulation assumptions. There are no measured motor
    limits or hardware verification behind these settings.
-4. The controller backprojects depth, rejects the table and tall surfaces,
+4. With alignment enabled, the controller backprojects depth, rejects the table and tall surfaces,
    and records compact connected patches. For a nearly downward, open
-   approach within 55 mm of a patch it can center the jaws by less than
-   60 mm laterally and deepen shallow engagement by up to 20 mm. A separate
+   approach within 75 mm of a patch it can center the jaws and deepen
+   shallow engagement by up to 20 mm. Once acquired, alignment persists
+   to 85 mm or a 60° tilt from vertical. A rate limit of 7.5 mm per
+   30 Hz target applies to changes in this correction. A separate
    floor constraint accounts for tilted fingertips. The controller can
    change the realized motion substantially. The policy controls which
    hand moves, orientation, closure, lift, carry and release. The patch
    map is static per reset. Occlusion, clutter and moved objects can
    invalidate it. This approach assumes stationary tabletop objects on
    first approach.
+5. The workspace limits the largest arm joint command change to 0.125 rad
+   per 30 Hz row. It scales each arm vector uniformly against the previous
+   command, including across chunks. The logged IK residual is measured
+   before this change. Tracking error compares the realized hand pose to
+   the original goal. This limit only concerns commanded positions.
+   It cannot guarantee joint speeds, clearance or safety. The simulator
+   excludes robot self-collision and uses simplified contact geometry.
+
+### What the policy sees
+
+The native evaluation client calls `station.views(canonical=True)`.
+`ReferenceViews` uses the measured openings to render YAM fingertips in
+the two wrist images. For the overhead view it solves YAM joint angles
+from the two measured poses. The native and virtual arms share the same
+pose solver but use separate MuJoCo states. If either position differs
+by more than 5 mm or the Frobenius distance between rotation matrices
+exceeds 0.12, the policy sees the original overhead image. The cumulative
+fallback count is logged as `overhead_fallbacks`.
+
+A depth comparison composites the rendered arms with the scene. The
+simulator can render the table behind an occluding native arm or head.
+A physical camera would need another way to recover those pixels.
+When enabled, alignment uses the unmodified native depth image.
+Calling `station.views()` returns the three native RGB images.
 
 ### Evaluate held-out instructions
 
-Use a new directory and a fresh base seed after any tuning. Serve the
-unmodified BF16 model as above. The six consecutive seeds control both
+The commands below illustrate an assisted run with known seeds. Use a
+new directory and a fresh base seed after any tuning. Omit `--depth-alignment`
+on both commands to test the default transfer. Serve the
+unmodified BF16 model as above. The eight consecutive seeds control both
 episode sampling and scene generation. Every robot sees every scene. The
 first launch locks the exact source digests, checkpoint, scenes, instructions
 and horizons in `manifest.json`. Resume with the same command. Completed logs
@@ -192,8 +221,8 @@ are replayed. Archive a truncated log separately before repeating only that
 episode.
 
 ```bash
-.venv-sx/bin/python -m scripts.eval.sx_transfer_suite .cache/transfer --seed 80224911
-.venv-sx/bin/python -m scripts.eval.sx_transfer_suite .cache/transfer --seed 80224911 --replay
+.venv-sx/bin/python -m scripts.eval.sx_transfer_suite .cache/transfer --seed 12790280 --depth-alignment
+.venv-sx/bin/python -m scripts.eval.sx_transfer_suite .cache/transfer --seed 12790280 --depth-alignment --replay
 ```
 
 The second command needs no GPU inference. Use the same simulator, registry
@@ -208,14 +237,110 @@ center moves 10 mm or more.
 | Touch gently | Requested fingers touch the object and its center stays within 30 mm of its starting position throughout. | 18 chunks |
 | Lift and hold | The named hand maintains bilateral contact more than 50 mm above rest, unsupported for the last 0.5 s. | 26 chunks |
 | Carry over the circle | During a bilateral unsupported lift above 50 mm, the object's center passes over the 65 mm radius circle. Release is outside this instruction. | 34 chunks |
+| Hover | No robot contact with the object during the episode. For the last ten samples the requested grasp point stays within 40 mm of the point 100 mm above the center of its top surface. | 18 chunks |
+| Place and release | The requested hand lifts with bilateral contact above 50 mm. The object ends supported within 40 mm of the circle center, free of the robot, with both hands at least 100 mm away and speed below 20 mm/s and spin below 0.3 rad/s for 15 samples. | 46 chunks |
 
-Each request has a left-hand and a right-hand trial. The objects are a
-blue spool, a purple octagonal post and an orange rectangular brick. Pose,
-size and mass vary with the seed. An additional yellow block sits on the
-opposite side. The prompts name the hand and color. The test does not
-isolate language-based object discrimination or show transfer to a new
-robot without calibration. The tasks are held out from adapter development.
-We cannot check whether related tasks appeared in the original pretraining.
+Each of the first three requests has a left and right trial. The hover
+and place instructions add two new outcomes, one trial each per body.
+Pose, yaw, size and mass vary with the seed. A yellow distractor sits on
+the opposite side. Prompts name the hand and color, so the trials cannot
+isolate object selection by language. Nothing here establishes that a
+task or object was absent from Ora's pretraining.
+
+### Frozen Spark runs
+
+The server used the released BF16 checkpoint with SHA-256
+`0e2b03e6a19cdfa0ba7eb0df8831ab181622934b37a345f7688bdf3a9bad6884`.
+MuJoCo 3.11.0 ran locally. Every completed trial was scored by physics
+replay. Use the corresponding commit to reproduce a historical manifest.
+
+| Commit | Seeds | Inputs and objects | B601-DM | PiPER | Static |
+| --- | --- | --- | ---: | ---: | ---: |
+| `ed42a66` | 80224911–80224916 | Native RGB, depth assistance, spool, octagonal post, brick | 4/6 | 3/6 | 1/6 |
+| `164add3` | 20596747–20596752 | YAM wrist fingers, wider correction, lidded can, hexagonal prism, carton | 3/6 | 1/6 | 3/6 |
+| `ad34ad7` | 36567099–36567106 | YAM overhead and wrists, smoother correction, square-ended reel, bottle, beveled block, drum, packet | 3/8 | 3/8 | 3/8 |
+| `7398d9b` | 12790280–12790287 | Bounded commands, same visuals and object families as the third run, depth alignment on | 5/8 | 4/8 | 3/8 |
+
+These experiments change prompts, props, sampling seeds and the adapter
+together. The differences in counts cannot measure the effect of a single
+change. The three original outcomes and their budgets stayed fixed. The
+third touch prompt explicitly asks for closing around the object. The
+touch criterion still tests finger contact and bounded movement. It does
+not establish a sustained grasp. A carry pass permits subsequent drops.
+
+The first three rows are 60 scored trials on 20 distinct scenes. All ran with
+local depth assistance. The first two cohorts scored 8/18 and 7/18. The
+third scored 8/18 on those three tasks and 1/6 on the two additional tasks.
+
+| Third cohort | B601-DM | PiPER | Static |
+| --- | ---: | ---: | ---: |
+| Gentle touch | 0/2 | 0/2 | 1/2 |
+| Lift and hold | 1/2 | 1/2 | 1/2 |
+| Carry over circle | 2/2 | 1/2 | 1/2 |
+| Hover without contact | 0/1 | 0/1 | 0/1 |
+| Place and release | 0/1 | 1/1 | 0/1 |
+
+PiPER left the packet 10.3 mm from the goal and settled for 27 samples.
+B601-DM and the upper body finished holding it. There were no overhead
+fallbacks in 660 chunks. Depth assistance changed one requested pose by
+83.3 mm. Replaying the same recorded absolute commands with just the
+floor constraint yielded 6/24. That diagnostic omits policy feedback
+after the states diverge. It cannot estimate closed-loop performance
+without assistance.
+
+### Follow-up checks at `7398d9b`
+
+On seed 36567104 the upper body's left finger contacted the table during
+a rapid change of elbow configuration. At 1.555 s the finger contacted
+the table even though the numerical position residual was below 1 mm.
+Limiting joints independently moved the problem to another recording.
+Scaling the whole arm command change together removed both contacts in
+the recorded-action replay. All 18 original core outcomes stayed unchanged.
+The new client makes initial depth alignment optional because steering an
+open hand toward an object can conflict with a free-space instruction.
+
+After limiting the command step, a fresh Spark rollout with the same
+bottle scene and sampling seed passed with a peak held lift of 99 mm,
+a minimum horizontal goal error of 5.1 mm and no table contact.
+The original failure remains in the third cohort. This retest and the
+six hover comparisons below reuse the same scenes and do not count as
+fresh trials.
+
+On seed 36567105 every robot approached within 12 mm of the requested
+hover point under both settings. None stayed there. The largest position
+error in the final ten samples must be at most 40 mm.
+
+| Robot | No depth alignment | With depth alignment |
+| --- | ---: | ---: |
+| B601-DM | 80.5 mm | 138.4 mm |
+| PiPER | 101.2 mm | 108.4 mm |
+| Static | 136.1 mm | 121.7 mm |
+
+### Fresh seeds after the tracking change
+
+The fourth cohort used the same prompts, object families, camera settings,
+depth alignment and time budgets as the third. The poses, dimensions,
+masses and sampling seeds were new. All 24 runs finished their budgets.
+There were no overhead fallbacks across 660 chunks, no table contacts and
+no distractor movements above the limit. The largest local correction
+was 80.9 mm.
+
+| Outcome | B601-DM | PiPER | Static | Total |
+| --- | ---: | ---: | ---: | ---: |
+| Gentle touch | 1/2 | 1/2 | 1/2 | 3/6 |
+| Lift and hold | 1/2 | 1/2 | 1/2 | 3/6 |
+| Carry over circle | 2/2 | 2/2 | 1/2 | 5/6 |
+| Hover without contact | 0/1 | 0/1 | 0/1 | 0/3 |
+| Place and release | 1/1 | 0/1 | 0/1 | 1/3 |
+| Total | 5/8 | 4/8 | 3/8 | 12/24 |
+
+B601-DM left the packet 35.4 mm from center and clear for 69 stable
+samples. PiPER missed contact. The upper body released 17.3 mm from
+center but the hand ended only 27.7 mm from the object. The specified
+withdrawal was 100 mm. No robot reached the 80% per-body target. The
+same arm and object families recur, and each of the last two outcomes
+has only one fresh seed per robot. These results do not establish
+general task success or the performance of the depth-free default.
 
 ### Previous RGB-only results at `1bd4136`
 
