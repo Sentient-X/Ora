@@ -130,7 +130,10 @@ class Suite:
                 raise RuntimeError(f"station :{sport} runs {setup}; one playground setup per suite ({self.setup})")
             self.setup, decode, quality = setup, PRESETS[setup[0]]["decode"], JPEG_QUALITY
             hello, sid = msgpack.unpackb(await md.recv(), raw=False), uuid.uuid4().hex
-            if not hello.get("decode_options_override", True):
+            reach_head = hello["session_id"].startswith("sx-reach-")
+            if reach_head:
+                decode = {}  # Deterministic FSQ encoding, no sampling parameters.
+            elif not hello.get("decode_options_override", True):
                 raise RuntimeError("model server ignores per-observation decode options")
 
             async def call(m):
@@ -167,7 +170,8 @@ class Suite:
             if hello.get("max_image_tokens") is None and cap["shapes"] != hello["camera_shapes"]:
                 raise ValueError("station camera shapes differ from the fixed model contract")
             camera_options = {"camera_shapes": cap["shapes"]} if hello.get("max_image_tokens") is not None else {}
-            await mpk("start_episode", prompt=prompt, robot_id=f"pg{sport}", action_space_id=hello["action_space_id"],
+            robot_id = cap["metrics"]["embodiment_id"] if reach_head else f"pg{sport}"
+            await mpk("start_episode", prompt=prompt, robot_id=robot_id, action_space_id=hello["action_space_id"],
                       debug_fields=True, **camera_options, **policy_seed)
             seq, lat, reasoning, tim, t_start, samp, limit, peak = 0, [], 0, [], time.time(), {}, [], 0
             # live per-step token log (tail -f): one row per model debug event, i.e. per action turn
@@ -291,6 +295,7 @@ class Suite:
             saved = (await call({"type": "record", "id": "rec-off", "on": False}))["recording"] if rec else None
             view = st.stats() if isinstance(st, ViewingLink) else None
             return {"view": view, "recording": saved, "status": "complete", "task": task, "seed": seed, "success": bool(metrics.get("success")), "chunks": done,
+                    **({"reach_head_sha256": hello["session_id"].removeprefix("sx-reach-")} if reach_head else {}),
                     "prompt_updates": updates, **({"policy_seed": policy_seed["seed"]} if policy_seed else {}),
                     "termination_reason": reason, "elapsed_seconds": time.time() - t_start, "reasoning_turns": reasoning,
                     "preset": setup[0], "sim_clock": setup[1], "revisions": self.rev, "prompt": prompt, "decode_options": decode, "image_quality": quality,

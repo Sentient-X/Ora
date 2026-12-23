@@ -105,7 +105,14 @@ class Backend:
     default_sampling = SIM
     prevent_repeats = adaptive_action_temperature = force_opening_reasoning = True
 
-    def __init__(self, checkpoint):
+    def __init__(self, checkpoint, head_path=None):
+        self.head = None
+        if head_path is not None:
+            import numpy as np
+
+            with np.load(head_path, allow_pickle=False) as head:
+                self.head = dict(head)
+            self.supports_decode_options_override = False
         if policy_precision(checkpoint) != "bf16":
             raise ValueError("supply the released Ora BF16 checkpoint")
         self.policy = Policy(checkpoint, max_input_tokens=CONTEXT)
@@ -129,6 +136,10 @@ class Backend:
         return actions
 
     async def open_session(self, context):
+        if self.head is not None:
+            from scripts.eval.sx_reach import ReachSession
+
+            return ReachSession(self, context)
         return Episode(self, context)
 
 
@@ -141,9 +152,11 @@ async def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--checkpoint", type=Path, required=True)
     parser.add_argument("--port", type=int, default=18379)
+    parser.add_argument("--reach-head", type=Path, help="B601-DM static reach adaptation (simulation only)")
     args = parser.parse_args()
     path = args.checkpoint.resolve(strict=True)
-    backend = Backend(path)
+    backend = Backend(path, args.reach_head)
+    server_id = "ora" if args.reach_head is None else "sx-reach-" + digest(args.reach_head)
     cfg = backend.policy.model_cfg
     server = StreamingInferenceServer(
         backend,
@@ -160,6 +173,7 @@ async def main():
             action_start_offset_steps=cfg.trained_action_start_offset_steps,
             max_context_tokens=CONTEXT,
             port=args.port,
+            server_id=server_id,
         ),
     )
     async with server.serve():

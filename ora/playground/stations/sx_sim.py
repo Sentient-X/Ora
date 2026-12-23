@@ -27,6 +27,7 @@ START = {
 }
 SIDES = ("left", "right")
 TASK = "sx_reach"
+WIDE = "sx_reach_wide"
 PROMPT = "Hold the center of the left gripper 10 cm above the red disk."
 TABLE_Z = 0.75
 SUBSTEPS = 20
@@ -172,7 +173,7 @@ class Station:
 
     def describe(self) -> dict:
         return dict(
-            task=TASK,
+            task=self.task,
             prompt=PROMPT,
             seed=self.seed,
             variant=self.variant,
@@ -181,12 +182,13 @@ class Station:
             shapes=[SHAPE] * 3,
             preset="abc-sim",
             sim_clock="lockstep",
-            catalog=[dict(suite="Sentient-X", tasks=[dict(name=TASK, prompt=PROMPT, ready=True)])],
+            catalog=[dict(suite="Sentient-X", tasks=[dict(name=t, prompt=PROMPT, ready=True) for t in (TASK, WIDE)])],
         )
 
     def reset(self, seed=None, task=None, variant=None) -> dict:
-        if task not in (None, TASK) or variant not in (None, self.variant):
-            raise ValueError(f"this station runs {TASK} on {self.variant}")
+        if task not in (None, TASK, WIDE) or variant not in (None, self.variant):
+            raise ValueError(f"this station runs {TASK} and {WIDE} on {self.variant}")
+        self.task = self.task if task is None else task
         self.seed = self.seed if seed is None else seed
         rng = np.random.default_rng(self.seed)
         mj.mj_resetData(self.model, self.data)
@@ -198,15 +200,24 @@ class Station:
         for name, value in initial.items():
             self.data.joint(name).qpos[0] = value
         mj.mj_forward(self.model, self.data)
-        xy = self.data.site("left").xpos[:2] + rng.uniform(-0.025, 0.025, 2)
+        if self.task == WIDE:
+            # Every target lies outside the scoring radius of a vertical-only reach.
+            angle = rng.uniform(0, 2 * np.pi)
+            offset = rng.uniform(0.05, 0.075) * np.array([np.cos(angle), np.sin(angle)])
+        else:
+            offset = rng.uniform(-0.025, 0.025, 2)
+        self.place_disk(offset)
+        self.max_tracking_m = self.max_tracking_rad = 0.0
+        self.timing.clear()
+        return self.describe()
+
+    def place_disk(self, offset: np.ndarray) -> None:
+        xy = self.data.site("left").xpos[:2] + offset
         self.model.site("disk").pos[:] = [*xy, TABLE_Z + 0.001]
         self.goal = np.array([*xy, TABLE_Z + 0.10])
         mj.mj_forward(self.model, self.data)
         self.anchor = None
         self.held = 0
-        self.max_tracking_m = self.max_tracking_rad = 0.0
-        self.timing.clear()
-        return self.describe()
 
     def home(self, on_tick, speed=1.0, if_away=False):
         self.reset()
@@ -232,7 +243,7 @@ class Station:
 
     frames = views
 
-    def capture(self) -> dict:
+    def state(self) -> np.ndarray:
         q = self.joints()
         state = np.empty((2, 10), dtype=np.float32)
         for i, side in enumerate(SIDES):
@@ -240,9 +251,14 @@ class Station:
             state[i, :3] = site.xpos
             state[i, 3:9] = rotmat_to_rot6d(site.xmat.reshape(3, 3))
             state[i, 9] = q[7 * i + 6]
-        images = self.views()
-        self.anchor = state.flatten()
-        return dict(images=images, q=q, state=self.anchor.copy(), metrics=self.metrics())
+        return state.ravel()
+
+    def capture_state(self) -> np.ndarray:
+        self.anchor = self.state()
+        return self.anchor.copy()
+
+    def capture(self) -> dict:
+        return dict(images=self.views(), q=self.joints(), state=self.capture_state(), metrics=self.metrics())
 
     def distance(self) -> float:
         return float(np.linalg.norm(self.data.site("left").xpos - self.goal))
@@ -337,4 +353,7 @@ class Station:
 def make(args) -> Station:
     if args.preset not in (None, "abc-sim") or args.sim_clock not in (None, "lockstep"):
         raise ValueError("sx_sim requires the abc-sim preset and lockstep clock")
-    return Station(args.variant or "bimanual-b601-dm", args.seed)
+    station = Station(args.variant or "bimanual-b601-dm", args.seed)
+    if args.task == WIDE:
+        station.reset(task=WIDE)
+    return station

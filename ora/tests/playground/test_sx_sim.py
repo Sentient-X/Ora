@@ -186,3 +186,17 @@ def test_b601_grasp_convention(yam):
             assert abs(s.data.body(f"{side}_base_link").xpos[1]) == pytest.approx(0.5)
     finally:
         s.close()
+
+
+def test_wide_task_excludes_a_blind_vertical_reach(station):
+    try:
+        for seed in range(300, 320):
+            info = station.reset(seed=seed, task="sx_reach_wide")
+            assert info["task"] == "sx_reach_wide"
+            offset = station.goal[:2] - station.state()[:2]
+            assert 0.05 <= np.linalg.norm(offset) <= 0.075
+            np.testing.assert_allclose(station.data.site("disk").xpos[:2], station.goal[:2])
+    finally:
+        station.reset(seed=0, task="sx_reach")
+    expected = np.random.default_rng(0).uniform(-0.025, 0.025, 2)
+    np.testing.assert_allclose(station.goal[:2] - station.state()[:2], expected, atol=1e-7)
